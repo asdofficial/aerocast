@@ -25,7 +25,7 @@ const INITIAL_HOST_CONFIG: HostConfig = {
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '1234',
-  version: '0.1.0',
+  version: '0.1.1',
   buildDate: '13 Dec 2026',
 };
 
@@ -189,65 +189,65 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-[#0D0F14] text-[#F3F4F6] flex flex-col">
-      <header className="h-12 sticky top-0 z-40 bg-[#0D0F14]/95 backdrop-blur-md border-b border-white/[0.08] px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {!logoErr ? (
-            <img
-              src={LOGO_URL}
-              alt="AeroCast"
-              onError={() => setLogoErr(true)}
-              className="w-6 h-6 rounded-full shrink-0"
-            />
-          ) : (
-            <span className="w-6 h-6 rounded-full bg-[#161A23] border border-[#00F0FF]/50 inline-flex items-center justify-center text-[10px] font-bold text-[#00F0FF] shrink-0">
-              AC
-            </span>
-          )}
-          <span className="text-sm font-semibold text-[#F3F4F6] tracking-tight truncate">
-            AeroCast
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#22C55E]/15 text-[#4ADE80] shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
-            Aktif
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {updateStatus === 'available' ? (
-            <button
-              type="button"
-              onClick={handleInstallUpdate}
-              className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Update ke v{remoteVer}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCheckUpdate}
-              disabled={updateStatus === 'checking' || updateStatus === 'updating'}
-              className="h-8 px-3 rounded-lg bg-[#161A23] hover:bg-[#1E2330] border border-white/[0.1] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  updateStatus === 'checking' || updateStatus === 'updating' ? 'animate-spin' : ''
-                }`}
+    <div className="relative min-h-dvh overflow-hidden flex items-center justify-center p-4 liquid-stage text-[#F3F4F6]">
+      <div className="relative z-10 w-full max-w-[760px] flex flex-col gap-3.5">
+        <header className="glass-panel rounded-2xl h-12 px-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {!logoErr ? (
+              <img
+                src={LOGO_URL}
+                alt="AeroCast"
+                onError={() => setLogoErr(true)}
+                className="w-6 h-6 rounded-full shrink-0"
               />
-              {updateStatus === 'checking'
-                ? 'Mengecek...'
-                : updateStatus === 'updating'
-                ? 'Memasang...'
-                : updateStatus === 'latest'
-                ? `Terbaru (v${hostConfig.version})`
-                : `v${hostConfig.version}`}
-            </button>
-          )}
-        </div>
-      </header>
+            ) : (
+              <span className="w-6 h-6 rounded-full bg-[#161A23] border border-[#00F0FF]/50 inline-flex items-center justify-center text-[10px] font-bold text-[#00F0FF] shrink-0">
+                AC
+              </span>
+            )}
+            <span className="text-sm font-semibold text-[#F3F4F6] tracking-tight truncate">
+              AeroCast
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#22C55E]/15 text-[#4ADE80] border border-[#22C55E]/30 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+              Aktif
+            </span>
+          </div>
 
-      <div className="flex-1">
+          <div className="flex items-center gap-2 shrink-0">
+            {updateStatus === 'available' ? (
+              <button
+                type="button"
+                onClick={handleInstallUpdate}
+                className="glass-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Update ke v{remoteVer}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCheckUpdate}
+                disabled={updateStatus === 'checking' || updateStatus === 'updating'}
+                className="glass-pill h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    updateStatus === 'checking' || updateStatus === 'updating' ? 'animate-spin' : ''
+                  }`}
+                />
+                {updateStatus === 'checking'
+                  ? 'Mengecek...'
+                  : updateStatus === 'updating'
+                  ? 'Memasang...'
+                  : updateStatus === 'latest'
+                  ? `Terbaru (v${hostConfig.version})`
+                  : `v${hostConfig.version}`}
+              </button>
+            )}
+          </div>
+        </header>
+
         <HostConsoleView
           hostConfig={hostConfig}
           onUpdateHostConfig={handleUpdateHostConfig}

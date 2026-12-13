@@ -582,8 +582,8 @@ class AeroCastGUI:
     # ----------------------------------------------------------------------- #
     # Check Update & Auto-Update 1-Klik
     # ----------------------------------------------------------------------- #
-    REMOTE_VERSION_URL = "https://raw.githubusercontent.com/aizz-SolDev/AeroCast/main/VERSION.txt"
-    DIRECT_UPDATE_URL  = "https://github.com/aizz-SolDev/AeroCast/releases/latest/download/Setup_AeroCast.exe"
+    REMOTE_VERSION_URL = "https://raw.githubusercontent.com/asdofficial/aerocast/main/VERSION.txt"
+    DIRECT_UPDATE_URL  = "https://github.com/asdofficial/aerocast/releases/latest/download/Setup_AeroCast.exe"
 
     def manual_check_update(self):
         self.check_update_btn.config(state="disabled", text="⏳ Mengecek...")
@@ -762,7 +762,7 @@ def run_aistudio_desktop():
             browser_exe,
             f"--app=http://127.0.0.1:{port}/?host=1&ht={server.HOST_SECRET}",
             f"--user-data-dir={profile_dir}",
-            "--window-size=780,540",
+            "--window-size=800,560",
             "--no-first-run",
             "--no-default-browser-check",
         ])

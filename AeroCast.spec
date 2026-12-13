@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('index.html', '.'), ('icon.ico', '.'), ('logo.png', '.')]
+datas = [('web_dist/index.html', '.'), ('icon.ico', '.'), ('logo.png', '.')]
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('uvicorn')

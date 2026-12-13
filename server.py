@@ -344,7 +344,7 @@ def get_host_info():
     base_dir = get_app_dir()
     tunnel = _read_tunnel_url()
 
-    ver, build_date = "0.1.0", "-"
+    ver, build_date = "0.1.1", "-"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             parts = f.read().strip().split("|", 1)
@@ -394,14 +394,14 @@ def get_host_info():
 def api_check_update():
     import requests
     base_dir = get_app_dir()
-    local_ver = "0.1.0"
+    local_ver = "0.1.1"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             local_ver = f.read().strip().split("|")[0].strip()
     except Exception:
         pass
     try:
-        r = requests.get("https://raw.githubusercontent.com/aizz-SolDev/AeroCast/main/VERSION.txt", timeout=5)
+        r = requests.get("https://raw.githubusercontent.com/asdofficial/aerocast/main/VERSION.txt", timeout=5)
         r.raise_for_status()
         remote_ver = r.text.strip().split("|")[0].strip()
         remote_t = tuple(map(int, remote_ver.split(".")))
@@ -414,7 +414,7 @@ def api_check_update():
 @app.post("/api/trigger-update", dependencies=[Depends(verify_host_request)])
 def api_trigger_update():
     import tempfile, subprocess, threading, requests
-    url = "https://github.com/aizz-SolDev/AeroCast/releases/latest/download/Setup_AeroCast.exe"
+    url = "https://github.com/asdofficial/aerocast/releases/latest/download/Setup_AeroCast.exe"
     def _do():
         try:
             tmp_exe = os.path.join(tempfile.gettempdir(), "Setup_AeroCast.exe")
@@ -466,10 +466,12 @@ def get_endpoints():
 @app.get("/")
 def get_index():
     base_dir = get_app_dir()
-    html_path = os.path.join(base_dir, "index.html")
-    if not os.path.exists(html_path):
-        # Fallback jika ada di _MEIPASS
-        html_path = os.path.join(getattr(sys, '_MEIPASS', base_dir), "index.html")
+    candidates = [
+        os.path.join(base_dir, "web_dist", "index.html"),
+        os.path.join(base_dir, "index.html"),
+        os.path.join(getattr(sys, '_MEIPASS', base_dir), "index.html"),
+    ]
+    html_path = next((p for p in candidates if os.path.exists(p)), candidates[-1])
     with open(html_path, "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
 

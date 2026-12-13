@@ -8,7 +8,7 @@ import sys
 import base64
 import requests
 
-REPO = "aizz-SolDev/AeroCast"
+REPO = "asdofficial/aerocast"
 BRANCH = "main"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(BASE_DIR, "github_token.txt")
@@ -17,6 +17,13 @@ INSTALLER_FILE = os.path.join(BASE_DIR, "installer", "Setup_AeroCast.exe")
 
 
 def get_token():
+    try:
+        import subprocess
+        out = subprocess.check_output(["gh", "auth", "token"], text=True, stderr=subprocess.DEVNULL).strip()
+        if out:
+            return out
+    except Exception:
+        pass
     if os.path.exists(TOKEN_FILE):
         with open(TOKEN_FILE, "r", encoding="utf-8") as f:
             tok = f.read().strip()

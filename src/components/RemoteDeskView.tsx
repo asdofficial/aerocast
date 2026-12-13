@@ -710,9 +710,9 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {connectionState !== 'connected' && (
         <div
           data-ui-chrome="true"
-          className="absolute inset-0 z-40 bg-[#0B0C0E]/95 backdrop-blur-sm flex items-center justify-center p-5"
+          className="absolute inset-0 z-40 liquid-stage flex items-center justify-center p-5"
         >
-          <div className="w-full max-w-sm bg-[#121418] border border-white/[0.08] rounded-2xl p-6">
+          <div className="relative z-10 w-full max-w-sm glass-panel rounded-2xl p-6">
             <div className="flex items-center gap-3 mb-5">
               <img
                 src={LOGO_URL}
@@ -750,7 +750,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
                     placeholder="••••"
-                    className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#0B0C0E] border border-white/[0.1] text-base font-mono tracking-[0.35em] text-[#F3F4F6] focus:outline-none focus:border-[#2F81F7]"
+                    className="w-full h-11 pl-10 pr-4 rounded-xl glass-well text-base font-mono tracking-[0.35em] text-[#F3F4F6] focus:outline-none focus:border-[#00F0FF]/50"
                   />
                 </div>
               </div>
@@ -765,7 +765,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
                     value={liveHostUrl}
                     onChange={(e) => setLiveHostUrl(e.target.value)}
                     placeholder="https://xxxx.trycloudflare.com"
-                    className="w-full h-10 px-3 rounded-xl bg-[#0B0C0E] border border-white/[0.1] text-xs font-mono text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none focus:border-[#2F81F7]"
+                    className="w-full h-10 px-3 rounded-xl glass-well text-xs font-mono text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none focus:border-[#00F0FF]/50"
                   />
                 </div>
               )}
@@ -777,7 +777,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
               <button
                 type="submit"
                 disabled={connectionState === 'connecting'}
-                className="w-full h-11 rounded-xl bg-[#2F81F7] hover:bg-[#256FE0] active:scale-[0.99] text-sm font-semibold text-white transition-all disabled:opacity-60 cursor-pointer"
+                className="w-full h-11 rounded-xl glass-btn-primary text-sm font-semibold disabled:opacity-60 cursor-pointer"
               >
                 {connectionState === 'connecting' ? 'Menghubungkan...' : 'Hubungkan'}
               </button>
@@ -789,7 +789,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {/* Top Display Switcher Bar */}
       <div
         data-ui-chrome="true"
-        className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#121418]/92 backdrop-blur-md border border-white/[0.09] transition-all duration-200 max-w-[94vw] ${
+        className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-xl glass-panel transition-all duration-200 max-w-[94vw] ${
           chromeVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none'
         }`}
       >
@@ -877,7 +877,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         onPointerUp={handleScrollRailPointerUp}
         onPointerCancel={handleScrollRailPointerUp}
         title="Drag vertically to scroll remote window"
-        className={`absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-32 rounded-xl bg-[#121418]/85 backdrop-blur-md border border-white/[0.09] flex flex-col items-center justify-between py-2.5 text-[#8B949E] hover:text-[#F3F4F6] cursor-ns-resize touch-none transition-opacity duration-200 ${
+        className={`absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-32 rounded-xl glass-panel flex flex-col items-center justify-between py-2.5 text-[#8B949E] hover:text-[#F3F4F6] cursor-ns-resize touch-none transition-opacity duration-200 ${
           chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -947,7 +947,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {/* Bottom Ergonomic Control Dock */}
       <div
         data-ui-chrome="true"
-        className={`absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1.5 rounded-2xl bg-[#121418]/92 backdrop-blur-md border border-white/[0.09] transition-all duration-200 ${
+        className={`absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1.5 rounded-2xl glass-panel transition-all duration-200 ${
           chromeVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-16 pointer-events-none'
         }`}
       >
@@ -1032,7 +1032,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         data-ui-chrome="true"
         onClick={() => setChromeVisible((v) => !v)}
         title={chromeVisible ? 'Hide Controls' : 'Show Controls'}
-        className="absolute bottom-3.5 right-3.5 z-30 w-10 h-10 rounded-xl bg-[#121418]/90 backdrop-blur-md border border-white/[0.1] flex items-center justify-center text-[#9CA3AF] hover:text-[#F3F4F6] cursor-pointer"
+        className="absolute bottom-3.5 right-3.5 z-30 w-10 h-10 rounded-xl glass-panel flex items-center justify-center text-[#9CA3AF] hover:text-[#F3F4F6] cursor-pointer"
       >
         {chromeVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
       </button>
@@ -1041,7 +1041,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {activeSheet === 'keyboard' && (
         <div
           data-ui-chrome="true"
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg bg-[#121418] border-t border-x border-white/[0.1] rounded-t-2xl p-5 shadow-2xl"
+          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg glass-panel rounded-t-2xl p-5"
         >
           <div className="w-10 h-1 rounded-full bg-white/[0.15] mx-auto mb-4" />
           <div className="flex items-center justify-between mb-4">
@@ -1112,7 +1112,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {activeSheet === 'stream' && (
         <div
           data-ui-chrome="true"
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg bg-[#121418] border-t border-x border-white/[0.1] rounded-t-2xl p-5 shadow-2xl"
+          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg glass-panel rounded-t-2xl p-5"
         >
           <div className="w-10 h-1 rounded-full bg-white/[0.15] mx-auto mb-4" />
           <div className="flex items-center justify-between mb-4">
