@@ -33,6 +33,72 @@ def prevent_sleep():
             ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
         )
 
+def set_app_user_model_id():
+    if os.name == 'nt':
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ASDOfficial.AeroCast")
+        except Exception:
+            pass
+
+def _apply_hd_window_icon(icon_path: str, stop_event: threading.Event):
+    """Paksa ikon HD multi-DPI ke jendela Edge/Chrome --app via Win32 WM_SETICON."""
+    if os.name != 'nt' or not os.path.exists(icon_path):
+        return
+    try:
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        LoadImageW = user32.LoadImageW
+        LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        LoadImageW.restype = wintypes.HANDLE
+
+        SendMessageW = user32.SendMessageW
+        SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        SendMessageW.restype = wintypes.LPARAM
+
+        GetSystemMetrics = user32.GetSystemMetrics
+        IsWindowVisible = user32.IsWindowVisible
+        GetWindowTextLengthW = user32.GetWindowTextLengthW
+        GetWindowTextW = user32.GetWindowTextW
+
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        EnumWindows = user32.EnumWindows
+        EnumWindows.argtypes = [EnumWindowsProc, wintypes.LPARAM]
+        EnumWindows.restype = wintypes.BOOL
+
+        big_w = max(48, GetSystemMetrics(11))
+        big_h = max(48, GetSystemMetrics(12))
+        sml_w = max(24, GetSystemMetrics(49))
+        sml_h = max(24, GetSystemMetrics(50))
+
+        hicon_big = LoadImageW(None, icon_path, 1, big_w, big_h, 0x00000010)
+        hicon_sml = LoadImageW(None, icon_path, 1, sml_w, sml_h, 0x00000010)
+        if not hicon_big and not hicon_sml:
+            return
+
+        WM_SETICON = 0x0080
+
+        def _cb(hwnd, _lparam):
+            if IsWindowVisible(hwnd):
+                length = GetWindowTextLengthW(hwnd)
+                if 8 <= length <= 64:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    GetWindowTextW(hwnd, buf, length + 1)
+                    if buf.value.startswith("AeroCast"):
+                        if hicon_big:
+                            SendMessageW(hwnd, WM_SETICON, 1, hicon_big)
+                        if hicon_sml:
+                            SendMessageW(hwnd, WM_SETICON, 0, hicon_sml)
+            return True
+
+        cb_ref = EnumWindowsProc(_cb)
+        for _ in range(32):
+            if stop_event.is_set():
+                break
+            EnumWindows(cb_ref, 0)
+            stop_event.wait(0.25)
+    except Exception:
+        pass
+
 def allow_sleep():
     if os.name == 'nt':
         ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
@@ -712,6 +778,7 @@ def run_aistudio_desktop():
     base_dir = get_app_dir()
 
     clean_port_if_busy(port)
+    set_app_user_model_id()
     prevent_sleep()
 
     # Remove stale tunnel.json before launching cloudflared
@@ -766,6 +833,14 @@ def run_aistudio_desktop():
             "--no-first-run",
             "--no-default-browser-check",
         ])
+        icon_path = os.path.join(base_dir, "icon.ico")
+        if not os.path.exists(icon_path):
+            icon_path = os.path.join(getattr(sys, "_MEIPASS", base_dir), "icon.ico")
+        threading.Thread(
+            target=_apply_hd_window_icon,
+            args=(icon_path, stop_event),
+            daemon=True,
+        ).start()
         ui_proc.wait()
         allow_sleep()
         stop_event.set()
