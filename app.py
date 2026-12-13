@@ -772,6 +772,96 @@ def find_app_browser():
     return None
 
 
+class WindowAPI:
+    def __init__(self):
+        self._win = None
+
+    def minimize(self):
+        if self._win:
+            try:
+                self._win.minimize()
+            except Exception:
+                pass
+
+    def close(self):
+        if self._win:
+            try:
+                self._win.destroy()
+            except Exception:
+                pass
+
+
+def _enable_win11_acrylic(win, icon_path: str):
+    """Aktifkan Windows 11 DWM Acrylic (True Liquid Glass) + sudut membulat + ikon HD."""
+    if os.name != 'nt':
+        return
+    try:
+        import time
+        from ctypes import wintypes
+        import webview.platforms.winforms as wf
+
+        form = None
+        for _ in range(40):
+            form = wf.BrowserView.instances.get(win.uid)
+            if form is not None:
+                break
+            time.sleep(0.1)
+        if form is None:
+            return
+
+        # Set WinForms BackColor ke Black agar DWM Acrylic transparan bersih
+        try:
+            from System import Action
+            from System.Drawing import Color
+            form.Invoke(Action(lambda: setattr(form, 'BackColor', Color.Black)))
+        except Exception:
+            pass
+
+        hwnd = int(form.Handle.ToInt64())
+
+        class MARGINS(ctypes.Structure):
+            _fields_ = [
+                ("cxLeftWidth", ctypes.c_int),
+                ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int),
+                ("cyBottomHeight", ctypes.c_int),
+            ]
+
+        dwmapi = ctypes.windll.dwmapi
+        dwmapi.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(MARGINS)]
+        dwmapi.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
+        dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+
+        margins = MARGINS(-1, -1, -1, -1)
+        dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+        dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)  # Dark mode
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)  # DWMWCP_ROUND
+        dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(3)), 4)  # DWMSBT_TRANSIENTWINDOW (Acrylic)
+
+        if icon_path and os.path.exists(icon_path):
+            user32 = ctypes.windll.user32
+            LoadImageW = user32.LoadImageW
+            LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            LoadImageW.restype = wintypes.HANDLE
+            SendMessageW = user32.SendMessageW
+            SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            SendMessageW.restype = wintypes.LPARAM
+
+            big_w = max(48, user32.GetSystemMetrics(11))
+            big_h = max(48, user32.GetSystemMetrics(12))
+            sml_w = max(24, user32.GetSystemMetrics(49))
+            sml_h = max(24, user32.GetSystemMetrics(50))
+            hicon_big = LoadImageW(None, icon_path, 1, big_w, big_h, 0x00000010)
+            hicon_sml = LoadImageW(None, icon_path, 1, sml_w, sml_h, 0x00000010)
+            if hicon_big:
+                SendMessageW(hwnd, 0x0080, 1, hicon_big)
+            if hicon_sml:
+                SendMessageW(hwnd, 0x0080, 0, hicon_sml)
+    except Exception:
+        pass
+
+
 def run_aistudio_desktop():
     import time
     port = 8765
@@ -821,6 +911,55 @@ def run_aistudio_desktop():
         except Exception:
             time.sleep(0.1)
 
+    icon_path = os.path.join(base_dir, "icon.ico")
+    if not os.path.exists(icon_path):
+        icon_path = os.path.join(getattr(sys, "_MEIPASS", base_dir), "icon.ico")
+
+    # 1. Utamakan native pywebview + Windows 11 DWM Acrylic (True Liquid Glass)
+    try:
+        import webview
+        api = WindowAPI()
+        url = f"http://127.0.0.1:{port}/?host=1&glass=1&ht={server.HOST_SECRET}"
+        win = webview.create_window(
+            "AeroCast",
+            url=url,
+            js_api=api,
+            width=790,
+            height=520,
+            resizable=False,
+            frameless=True,
+            easy_drag=False,
+            transparent=True,
+            background_color="#000000",
+        )
+        api._win = win
+        storage_dir = os.path.join(os.environ.get("LOCALAPPDATA", base_dir), "AeroCast", "webview2_data")
+        os.makedirs(storage_dir, exist_ok=True)
+        webview.start(
+            _enable_win11_acrylic,
+            (win, icon_path),
+            gui="edgechromium",
+            private_mode=False,
+            storage_path=storage_dir,
+            icon=icon_path,
+        )
+        allow_sleep()
+        stop_event.set()
+        if tunnel_proc[0]:
+            try:
+                tunnel_proc[0].terminate()
+            except Exception:
+                pass
+        if uvicorn_srv[0]:
+            try:
+                uvicorn_srv[0].should_exit = True
+            except Exception:
+                pass
+        sys.exit(0)
+    except Exception:
+        pass
+
+    # 2. Fallback: Edge / Chrome --app
     browser_exe = find_app_browser()
     if browser_exe:
         profile_dir = os.path.join(os.environ.get("LOCALAPPDATA", base_dir), "AeroCast", "app_profile")
@@ -833,9 +972,6 @@ def run_aistudio_desktop():
             "--no-first-run",
             "--no-default-browser-check",
         ])
-        icon_path = os.path.join(base_dir, "icon.ico")
-        if not os.path.exists(icon_path):
-            icon_path = os.path.join(getattr(sys, "_MEIPASS", base_dir), "icon.ico")
         threading.Thread(
             target=_apply_hd_window_icon,
             args=(icon_path, stop_event),

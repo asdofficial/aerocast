@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Minus, X } from 'lucide-react';
 import { ConnectedDevice, ConnectionState, HostConfig, StreamSettings } from './types';
 import { RemoteDeskView } from './components/RemoteDeskView';
 import { HostConsoleView } from './components/HostConsoleView';
@@ -8,6 +8,10 @@ const LOGO_URL = '/logo.png';
 
 const urlParams = new URLSearchParams(window.location.search);
 const HOST_TOKEN = urlParams.get('ht') || '';
+const IS_NATIVE_GLASS = urlParams.get('glass') === '1';
+if (IS_NATIVE_GLASS) {
+  document.documentElement.classList.add('native-glass-mode');
+}
 const IS_LOCAL_HOST = (() => {
   const h = window.location.hostname;
   if (urlParams.get('remote') === '1') return false;
@@ -25,7 +29,7 @@ const INITIAL_HOST_CONFIG: HostConfig = {
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '1234',
-  version: '0.1.2',
+  version: '0.1.3',
   buildDate: '13 Dec 2026',
 };
 
@@ -189,10 +193,18 @@ export default function App() {
   }
 
   return (
-    <div className="relative min-h-dvh overflow-hidden flex items-center justify-center p-4 liquid-stage text-[#F3F4F6]">
+    <div
+      className={`relative min-h-dvh overflow-hidden flex items-center justify-center text-[#F3F4F6] ${
+        IS_NATIVE_GLASS ? 'liquid-stage-native p-3.5' : 'liquid-stage p-4'
+      }`}
+    >
       <div className="relative z-10 w-full max-w-[760px] flex flex-col gap-3.5">
         <header className="glass-panel rounded-2xl h-12 px-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+              IS_NATIVE_GLASS ? 'pywebview-drag-region cursor-grab active:cursor-grabbing' : ''
+            }`}
+          >
             {!logoErr ? (
               <img
                 src={LOGO_URL}
@@ -214,7 +226,7 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {updateStatus === 'available' ? (
               <button
                 type="button"
@@ -244,6 +256,27 @@ export default function App() {
                   ? `Terbaru (v${hostConfig.version})`
                   : `v${hostConfig.version}`}
               </button>
+            )}
+
+            {IS_NATIVE_GLASS && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => (window as any).pywebview?.api?.minimize?.()}
+                  className="glass-pill w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  title="Minimize"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (window as any).pywebview?.api?.close?.()}
+                  className="glass-pill w-8 h-8 rounded-lg inline-flex items-center justify-center hover:!bg-[#DC2626]/70 hover:!border-[#EF4444]/60 cursor-pointer"
+                  title="Tutup"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
             )}
           </div>
         </header>

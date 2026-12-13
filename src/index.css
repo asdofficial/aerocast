@@ -189,3 +189,35 @@ input[type='range'].studio-slider:focus-visible::-webkit-slider-thumb {
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
     0 12px 28px -6px rgba(0, 212, 255, 0.58);
 }
+
+/* Native Windows 11 DWM Acrylic Glass Mode (?glass=1) */
+html.native-glass-mode,
+html.native-glass-mode body {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.liquid-stage-native {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(0, 240, 255, 0.10), transparent 48%),
+    radial-gradient(circle at 86% 88%, rgba(139, 92, 246, 0.11), transparent 50%),
+    rgba(8, 12, 22, 0.24);
+}
+
+html.native-glass-mode .glass-panel {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.035) 60%,
+    rgba(0, 240, 255, 0.045) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 44px -16px rgba(0, 0, 0, 0.55);
+}
+
+html.native-glass-mode .glass-well {
+  background: rgba(5, 9, 18, 0.36);
+}
