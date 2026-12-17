@@ -1,11 +1,12 @@
 """
-Script Auto-Publish ke GitHub (aizz-SolDev/monitoring-app)
-Otomatis upload VERSION.txt ke branch main + Setup_MONITORING_by_aizztea.exe ke GitHub Releases.
-Token disimpan lokal di github_token.txt (TIDAK ikut ter-bundle ke .exe).
+Script Auto-Publish ke GitHub (asdofficial/aerocast)
+Otomatis upload VERSION.txt ke branch main + Setup_AeroCast.exe & Setup_AeroCast.exe.sha256 ke GitHub Releases.
+Token dibaca dari `gh auth token` atau github_token.txt lokal (TIDAK ikut ter-bundle ke .exe).
 """
 import os
 import sys
 import base64
+import hashlib
 import requests
 
 REPO = "asdofficial/aerocast"
@@ -39,10 +40,21 @@ def get_token():
     return tok
 
 
-def update_version_file(headers):
+def compute_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def update_version_file(headers, exe_sha256):
     with open(VERSION_FILE, "r", encoding="utf-8") as f:
-        content = f.read().strip()
-    ver = content.split("|")[0].strip()
+        raw = f.read().strip()
+    parts = raw.split("|")
+    ver = parts[0].strip()
+    date_part = parts[1].strip() if len(parts) > 1 else ""
+    content = f"{ver}|{date_part}|{exe_sha256}"
 
     api_url = f"https://api.github.com/repos/{REPO}/contents/VERSION.txt"
     r = requests.get(api_url, headers=headers, params={"ref": BRANCH}, timeout=15)
@@ -72,9 +84,9 @@ def create_and_upload_release(headers, ver):
         release = r_tag.json()
         print(f"[INFO] Release {tag} sudah ada, memperbarui asset...")
         # Hapus asset dengan nama sama jika sudah ada
-        asset_name = os.path.basename(INSTALLER_FILE)
+        asset_names = {os.path.basename(INSTALLER_FILE), os.path.basename(INSTALLER_FILE) + ".sha256"}
         for asset in release.get("assets", []):
-            if asset.get("name") == asset_name:
+            if asset.get("name") in asset_names:
                 requests.delete(
                     f"{rel_api}/assets/{asset['id']}", headers=headers, timeout=15
                 ).raise_for_status()
@@ -93,22 +105,23 @@ def create_and_upload_release(headers, ver):
         print(f"[OK] Release {tag} berhasil dibuat.")
 
     upload_url = release["upload_url"].split("{")[0]
-    asset_name = os.path.basename(INSTALLER_FILE)
-    size_mb = os.path.getsize(INSTALLER_FILE) / (1024 * 1024)
-    print(f"[...] Mengunggah {asset_name} ({size_mb:.1f} MB)...")
-
-    upload_headers = dict(headers)
-    upload_headers["Content-Type"] = "application/octet-stream"
-    with open(INSTALLER_FILE, "rb") as f:
-        r_up = requests.post(
-            upload_url,
-            headers=upload_headers,
-            params={"name": asset_name},
-            data=f,
-            timeout=300,
-        )
-    r_up.raise_for_status()
-    print(f"[OK] {asset_name} berhasil di-upload ke Release {tag}!")
+    sha_file = INSTALLER_FILE + ".sha256"
+    for upload_path in (INSTALLER_FILE, sha_file):
+        asset_name = os.path.basename(upload_path)
+        size_mb = os.path.getsize(upload_path) / (1024 * 1024)
+        print(f"[...] Mengunggah {asset_name} ({size_mb:.2f} MB)...")
+        upload_headers = dict(headers)
+        upload_headers["Content-Type"] = "application/octet-stream"
+        with open(upload_path, "rb") as f:
+            r_up = requests.post(
+                upload_url,
+                headers=upload_headers,
+                params={"name": asset_name},
+                data=f,
+                timeout=300,
+            )
+        r_up.raise_for_status()
+        print(f"[OK] {asset_name} berhasil di-upload ke Release {tag}!")
 
 
 def main():
@@ -116,12 +129,16 @@ def main():
         print("Error: VERSION.txt atau Setup_AeroCast.exe belum ada.")
         sys.exit(1)
 
+    exe_sha256 = compute_sha256(INSTALLER_FILE)
+    with open(INSTALLER_FILE + ".sha256", "w", encoding="utf-8") as sf:
+        sf.write(f"{exe_sha256}  {os.path.basename(INSTALLER_FILE)}\n")
+
     token = get_token()
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
     }
-    ver = update_version_file(headers)
+    ver = update_version_file(headers, exe_sha256)
     create_and_upload_release(headers, ver)
     print("\n[SELESAI] Semua user sekarang bisa langsung klik 'Cek Update' -> 'Ya'!")
 

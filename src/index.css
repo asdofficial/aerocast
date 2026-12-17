@@ -35,6 +35,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.remote-glass {
+  background: rgba(11, 15, 25, 0.80);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 32px -8px rgba(0, 0, 0, 0.65);
+}
+
 /* Custom sleek scrollbar for desktop console & code viewer */
 ::-webkit-scrollbar {
   width: 6px;
@@ -117,14 +135,12 @@ input[type='range'].studio-slider:focus-visible::-webkit-slider-thumb {
   background:
     radial-gradient(circle at 22% 24%, rgba(0, 240, 255, 0.16) 0%, rgba(0, 240, 255, 0) 42%),
     radial-gradient(circle at 78% 76%, rgba(139, 92, 246, 0.16) 0%, rgba(139, 92, 246, 0) 46%);
-  animation: liquid-drift 22s ease-in-out infinite alternate;
 }
 
 .liquid-stage::after {
   background:
     radial-gradient(circle at 76% 22%, rgba(37, 99, 235, 0.12) 0%, rgba(37, 99, 235, 0) 38%),
     radial-gradient(circle at 24% 80%, rgba(0, 212, 255, 0.10) 0%, rgba(0, 212, 255, 0) 40%);
-  animation: liquid-drift 28s ease-in-out infinite alternate-reverse;
 }
 
 .glass-panel {
@@ -199,25 +215,26 @@ html.native-glass-mode body {
 
 .liquid-stage-native {
   background:
-    radial-gradient(circle at 18% 12%, rgba(0, 240, 255, 0.10), transparent 48%),
-    radial-gradient(circle at 86% 88%, rgba(139, 92, 246, 0.11), transparent 50%),
-    rgba(8, 12, 22, 0.24);
+    radial-gradient(circle at 14% 10%, rgba(0, 240, 255, 0.06), transparent 44%),
+    radial-gradient(circle at 86% 90%, rgba(139, 92, 246, 0.06), transparent 46%),
+    rgba(8, 12, 22, 0.16);
 }
 
 html.native-glass-mode .glass-panel {
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.10) 0%,
-    rgba(255, 255, 255, 0.035) 60%,
-    rgba(0, 240, 255, 0.045) 100%
+    rgba(22, 32, 52, 0.34) 0%,
+    rgba(12, 18, 32, 0.28) 60%,
+    rgba(0, 240, 255, 0.05) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
-    0 20px 44px -16px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 32px -12px rgba(0, 0, 0, 0.38);
 }
 
 html.native-glass-mode .glass-well {
-  background: rgba(5, 9, 18, 0.36);
+  background: rgba(6, 10, 18, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }

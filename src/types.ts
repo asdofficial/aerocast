@@ -1,8 +1,15 @@
-export type ResolutionPreset = 'low' | 'hd' | 'sd' | 'full';
+export type ResolutionPreset = 'low' | 'sd' | 'hd' | 'full';
 
 export type ConnectionState = 'locked' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
-export type MonitorIndex = 1 | 2 | 0;
+export type MonitorIndex = number;
+
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  w: number;
+  h: number;
+}
 
 export interface StreamSettings {
   preset: ResolutionPreset;
@@ -37,8 +44,8 @@ export interface HostConfig {
 }
 
 export const RESOLUTION_MAP: Record<ResolutionPreset, { label: string; scale: number; percent: string; desc: string }> = {
-  low: { label: 'Low', scale: 0.35, percent: '35%', desc: 'Hemat kuota & sinyal lemah' },
-  hd: { label: 'HD', scale: 0.5, percent: '50%', desc: 'Responsif untuk jaringan seluler' },
-  sd: { label: 'Balanced', scale: 0.75, percent: '75%', desc: 'Tajam dan stabil untuk harian' },
-  full: { label: 'Native', scale: 1.0, percent: '100%', desc: 'Resolusi fisik penuh tanpa skala' },
+  low: { label: 'Hemat', scale: 0.35, percent: '35%', desc: 'Irit kuota & sinyal lemah' },
+  sd: { label: 'Cepat', scale: 0.5, percent: '50%', desc: 'Ringan & responsif' },
+  hd: { label: 'HD', scale: 0.75, percent: '75%', desc: 'Seimbang & tajam' },
+  full: { label: 'Penuh', scale: 1.0, percent: '100%', desc: 'Resolusi asli tanpa skala' },
 };

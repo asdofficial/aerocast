@@ -28,16 +28,17 @@ interface HostConsoleViewProps {
 }
 
 const QUALITY_OPTIONS: { id: ResolutionPreset; label: string; scale: number; hint: string }[] = [
-  { id: 'low', label: 'Hemat', scale: 0.35, hint: 'Irit kuota' },
-  { id: 'hd', label: 'Cepat', scale: 0.5, hint: 'Ringan & responsif' },
-  { id: 'sd', label: 'Standar', scale: 0.75, hint: 'Seimbang' },
-  { id: 'full', label: 'Tajam', scale: 1.0, hint: 'Resolusi penuh' },
+  { id: 'low', label: 'Hemat', scale: 0.35, hint: 'Irit kuota (35%)' },
+  { id: 'sd', label: 'Cepat', scale: 0.5, hint: 'Ringan & responsif (50%)' },
+  { id: 'hd', label: 'HD', scale: 0.75, hint: 'Seimbang & tajam (75%)' },
+  { id: 'full', label: 'Penuh', scale: 1.0, hint: 'Resolusi asli (100%)' },
 ];
 
 const FPS_OPTIONS: { value: number; label: string }[] = [
   { value: 15, label: '15 FPS' },
-  { value: 25, label: '25 FPS' },
   { value: 30, label: '30 FPS' },
+  { value: 45, label: '45 FPS' },
+  { value: 60, label: '60 FPS' },
 ];
 
 export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
@@ -100,9 +101,9 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
     QUALITY_OPTIONS.find((q) => q.id === streamSettings.preset)?.hint || 'Seimbang';
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
       {/* Kolom Kiri: Auto-Connect */}
-      <section className="sm:col-span-6 glass-panel rounded-2xl p-4 flex flex-col justify-between gap-3.5">
+      <section className="sm:col-span-6 glass-panel rounded-2xl p-3.5 flex flex-col justify-between gap-3">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-[#F3F4F6]">Auto-Connect</h2>
@@ -123,12 +124,12 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
           </div>
 
           {/* QR Code */}
-          <div className="glass-well rounded-xl p-3 flex flex-col items-center text-center">
-            <div className="bg-white/95 p-2 rounded-xl shadow-[0_10px_28px_-8px_rgba(0,240,255,0.28)]">
+          <div className="glass-well rounded-xl p-2.5 flex flex-col items-center text-center">
+            <div className="bg-white/95 p-1.5 rounded-xl shadow-[0_10px_28px_-8px_rgba(0,240,255,0.28)]">
               {qrDataUrl ? (
-                <img src={qrDataUrl} alt="QR AeroCast" className="w-36 h-36 block" />
+                <img src={qrDataUrl} alt="QR AeroCast" className="w-32 h-32 block" />
               ) : (
-                <div className="w-36 h-36 flex items-center justify-center text-xs text-slate-500">
+                <div className="w-32 h-32 flex items-center justify-center text-xs text-slate-500">
                   Membuat QR...
                 </div>
               )}
@@ -210,9 +211,9 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
       </section>
 
       {/* Kolom Kanan: Pengaturan Stream + Perangkat Aktif */}
-      <div className="sm:col-span-6 flex flex-col gap-3.5">
+      <div className="sm:col-span-6 flex flex-col gap-3">
         {/* Pengaturan Stream */}
-        <section className="glass-panel rounded-2xl p-4">
+        <section className="glass-panel rounded-2xl p-3.5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-[#F3F4F6]">Pengaturan Stream</h2>
             <span className="text-[11px] text-[#9CA3AF]">{currentQualityHint}</span>
@@ -242,7 +243,7 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
 
             <div>
               <div className="text-xs text-[#9CA3AF] mb-1.5">FPS</div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {FPS_OPTIONS.map((f) => {
                   const active = streamSettings.fps === f.value;
                   return (
@@ -262,14 +263,35 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
             </div>
           </div>
 
-          <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center gap-2 text-[11px] text-[#9CA3AF]">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
-            <span>Anti-Sleep aktif selama AeroCast terbuka</span>
+          <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ antiSleep: !streamSettings.antiSleep })}
+              className={`inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                streamSettings.antiSleep ? 'text-[#4ADE80]' : 'text-[#6B7280]'
+              }`}
+              title="Cegah laptop tidur saat AeroCast aktif"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Anti-Sleep {streamSettings.antiSleep ? 'Aktif' : 'Mati'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ dirtyFrameSkip: !streamSettings.dirtyFrameSkip })}
+              className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                streamSettings.dirtyFrameSkip
+                  ? 'bg-[#00F0FF]/15 text-[#67E8F9] border border-[#00F0FF]/30'
+                  : 'bg-white/[0.04] text-[#6B7280] border border-white/[0.08]'
+              }`}
+              title="Lewati frame yang tidak berubah untuk hemat kuota"
+            >
+              Hemat Kuota: {streamSettings.dirtyFrameSkip ? 'ON' : 'OFF'}
+            </button>
           </div>
         </section>
 
         {/* Perangkat Aktif */}
-        <section className="glass-panel rounded-2xl p-4 flex-1 flex flex-col">
+        <section className="glass-panel rounded-2xl p-3.5 flex-1 flex flex-col">
           <div className="flex items-center justify-between mb-2.5">
             <h2 className="text-sm font-semibold text-[#F3F4F6]">Perangkat Aktif</h2>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-medium glass-pill">
@@ -283,7 +305,7 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
               <span>Belum ada perangkat terhubung</span>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2 max-h-[112px] overflow-y-auto pr-1">
               {devices.map((dev) => (
                 <div
                   key={dev.id}

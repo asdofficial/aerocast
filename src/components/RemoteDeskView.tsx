@@ -26,6 +26,7 @@ import {
   ConnectionState,
   HostConfig,
   MonitorIndex,
+  MonitorInfo,
   RESOLUTION_MAP,
   ResolutionPreset,
   StreamSettings,
@@ -53,6 +54,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   setLiveHostUrl,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
   // WebSocket refs
@@ -61,10 +63,16 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   const audioWsRef = useRef<WebSocket | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const isDecodingRef = useRef<boolean>(false);
+  const latestBlobRef = useRef<Blob | null>(null);
   const sessionTokenRef = useRef<string>('');
   const manualCloseRef = useRef<boolean>(false);
   const authedRef = useRef<boolean>(false);
   const reconnTimerRef = useRef<number>(0);
+  const reconnAttemptRef = useRef<number>(0);
+  const lastTargetRef = useRef<string>('');
+  const lastPinRef = useRef<string>('');
+  const lastActivityTsRef = useRef<number>(0);
+  const wakeProbeTimerRef = useRef<number>(0);
 
   // Auth inputs
   const [pinInput, setPinInput] = useState<string>(hostConfig.pin);
@@ -72,6 +80,10 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   const [showAdvancedUrl, setShowAdvancedUrl] = useState<boolean>(false);
 
   // Remote viewport state
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([
+    { index: 1, name: 'Layar 1', w: 1920, h: 1080 },
+    { index: 0, name: 'Gabungan', w: 1920, h: 1080 },
+  ]);
   const [monitorIdx, setMonitorIdx] = useState<MonitorIndex>(1);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -81,7 +93,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   const [quickText, setQuickText] = useState<string>('');
   const [rttMs, setRttMs] = useState<number>(12);
   const [measuredFps, setMeasuredFps] = useState<number>(streamSettings.fps);
-  const [audioStatus, setAudioStatus] = useState<string>('Inactive');
+  const [audioStatus, setAudioStatus] = useState<string>('Nonaktif');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const cursorRef = useRef<{ x: number; y: number }>({ x: 0.48, y: 0.46 });
@@ -104,7 +116,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   const [rightKnob, setRightKnob] = useState({ x: 0, y: 0 });
   const stickDeltaRef = useRef({ lx: 0, ly: 0, ry: 0 });
 
-  const sendControl = useCallback((payload: Record<string, any>) => {
+  const sendControl = useCallback((payload: Record<string, unknown>) => {
     const ws = controlWsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload));
@@ -113,9 +125,14 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
 
   const cleanupSockets = useCallback(() => {
     manualCloseRef.current = true;
+    latestBlobRef.current = null;
     if (reconnTimerRef.current) {
       window.clearTimeout(reconnTimerRef.current);
       reconnTimerRef.current = 0;
+    }
+    if (wakeProbeTimerRef.current) {
+      window.clearTimeout(wakeProbeTimerRef.current);
+      wakeProbeTimerRef.current = 0;
     }
     if (streamWsRef.current) {
       streamWsRef.current.onclose = null;
@@ -162,12 +179,40 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
     return false;
   }, []);
 
+  const connectLiveHostRef = useRef<(targetUrl: string, pin: string, isAutoRetry?: boolean) => void>(() => {});
+
+  const scheduleReconnect = useCallback(
+    (targetUrl: string, pin: string, immediate = false) => {
+      if (manualCloseRef.current || !targetUrl || !pin) return;
+      if (reconnTimerRef.current) {
+        window.clearTimeout(reconnTimerRef.current);
+        reconnTimerRef.current = 0;
+      }
+      const delay = immediate
+        ? 200
+        : Math.min(8000, Math.round(1500 * Math.pow(1.5, reconnAttemptRef.current)));
+      reconnAttemptRef.current += 1;
+      setConnectionState('reconnecting');
+      setAuthError('Menyambung ulang otomatis...');
+      reconnTimerRef.current = window.setTimeout(() => {
+        reconnTimerRef.current = 0;
+        connectLiveHostRef.current(targetUrl, pin, true);
+      }, delay);
+    },
+    [setConnectionState]
+  );
+
   const connectLiveHost = useCallback(
-    (targetUrl: string, pin: string) => {
+    (targetUrl: string, pin: string, isAutoRetry = false) => {
       cleanupSockets();
       manualCloseRef.current = false;
-      setAuthError('');
-      setConnectionState('connecting');
+      lastTargetRef.current = targetUrl;
+      lastPinRef.current = pin;
+      if (!isAutoRetry) {
+        reconnAttemptRef.current = 0;
+      }
+      setAuthError(isAutoRetry ? 'Menyambung ulang otomatis...' : '');
+      setConnectionState(isAutoRetry ? 'reconnecting' : 'connecting');
 
       let parsed: URL;
       try {
@@ -202,26 +247,37 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         };
 
         sWs.onmessage = async (event) => {
-          if (!(event.data instanceof Blob) || isDecodingRef.current) return;
+          if (!(event.data instanceof Blob)) return;
+          lastActivityTsRef.current = performance.now();
+          latestBlobRef.current = event.data;
+          if (isDecodingRef.current) return;
           isDecodingRef.current = true;
           try {
-            const bmp = await createImageBitmap(event.data);
-            const canvas = canvasRef.current;
-            if (canvas) {
-              if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-                canvas.width = bmp.width;
-                canvas.height = bmp.height;
+            while (latestBlobRef.current) {
+              const blob = latestBlobRef.current;
+              latestBlobRef.current = null;
+              const bmp = await createImageBitmap(blob);
+              const canvas = canvasRef.current;
+              if (canvas) {
+                if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                  canvas.width = bmp.width;
+                  canvas.height = bmp.height;
+                  canvasCtxRef.current = canvas.getContext('2d', { alpha: false });
+                }
+                const ctx = canvasCtxRef.current ?? canvas.getContext('2d', { alpha: false });
+                if (ctx) {
+                  canvasCtxRef.current = ctx;
+                  ctx.drawImage(bmp, 0, 0);
+                }
               }
-              const ctx = canvas.getContext('2d', { alpha: false });
-              ctx?.drawImage(bmp, 0, 0);
-            }
-            bmp.close();
-            frameCounter += 1;
-            const now = performance.now();
-            if (now - lastFpsTs >= 1000) {
-              setMeasuredFps(frameCounter);
-              frameCounter = 0;
-              lastFpsTs = now;
+              bmp.close();
+              frameCounter += 1;
+              const now = performance.now();
+              if (now - lastFpsTs >= 1000) {
+                setMeasuredFps(frameCounter);
+                frameCounter = 0;
+                lastFpsTs = now;
+              }
             }
           } catch {
             // ignore corrupted partial frame
@@ -237,6 +293,17 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       const failTimeout = window.setTimeout(() => {
         if (cWs.readyState !== WebSocket.OPEN) {
           if (tryTunnelFailover()) return;
+          if (authedRef.current || isAutoRetry) {
+            try {
+              cWs.onclose = null;
+              cWs.onerror = null;
+              cWs.close();
+            } catch {
+              // ignore
+            }
+            scheduleReconnect(targetUrl, pin);
+            return;
+          }
           setAuthError('Tidak dapat menjangkau laptop host. Pastikan AeroCast aktif.');
           setConnectionState('locked');
           cleanupSockets();
@@ -256,8 +323,20 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
             if (data.tunnel_url) {
               localStorage.setItem('aerocast_tunnel_url', data.tunnel_url);
             }
+            if (Array.isArray(data.monitors) && data.monitors.length > 0) {
+              setMonitors(data.monitors as MonitorInfo[]);
+            }
+            if (data.settings) {
+              const next: Partial<StreamSettings> = {};
+              if (typeof data.settings.fps === 'number') next.fps = data.settings.fps;
+              if (typeof data.settings.scale === 'number') next.scale = data.settings.scale;
+              if (data.settings.preset) next.preset = data.settings.preset as ResolutionPreset;
+              if (Object.keys(next).length > 0) onUpdateSettings(next);
+            }
             sessionStorage.removeItem('ac_redir');
             authedRef.current = true;
+            reconnAttemptRef.current = 0;
+            lastActivityTsRef.current = performance.now();
             setConnectionState('connected');
             setAuthError('');
             cWs.send(JSON.stringify({ type: 'set_device', device: navigator.platform || 'Web Console' }));
@@ -273,6 +352,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
             setConnectionState('locked');
             cleanupSockets();
           } else if (data.type === 'pong' && data.ts) {
+            lastActivityTsRef.current = performance.now();
             setRttMs(Math.max(1, Math.round(performance.now() - data.ts)));
           }
         } catch {
@@ -283,6 +363,10 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       cWs.onerror = () => {
         window.clearTimeout(failTimeout);
         if (tryTunnelFailover()) return;
+        if (authedRef.current || isAutoRetry) {
+          scheduleReconnect(targetUrl, pin);
+          return;
+        }
         setAuthError('Koneksi gagal. Cek jaringan atau status AeroCast di laptop.');
         setConnectionState('locked');
       };
@@ -294,17 +378,22 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
           setAuthError('Sesi diputus oleh host.');
           setConnectionState('locked');
           cleanupSockets();
-        } else if (!manualCloseRef.current && authedRef.current && ev.code !== 4003) {
-          setAuthError('Jaringan berubah, menyambung ulang otomatis...');
-          setConnectionState('connecting');
-          reconnTimerRef.current = window.setTimeout(() => {
-            connectLiveHost(targetUrl, pin);
-          }, 2500);
+        } else if (ev.code === 4003) {
+          authedRef.current = false;
+          setAuthError('Koneksi ditolak oleh host.');
+          setConnectionState('locked');
+          cleanupSockets();
+        } else if (!manualCloseRef.current && (authedRef.current || isAutoRetry)) {
+          scheduleReconnect(targetUrl, pin);
         }
       };
     },
-    [cleanupSockets, setConnectionState, tryTunnelFailover]
+    [cleanupSockets, onUpdateSettings, scheduleReconnect, setConnectionState, tryTunnelFailover]
   );
+
+  useEffect(() => {
+    connectLiveHostRef.current = connectLiveHost;
+  }, [connectLiveHost]);
 
   useEffect(() => {
     if (connectionState === 'locked') {
@@ -316,6 +405,50 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Auto-reconnect immediately when phone wakes up or network returns
+  useEffect(() => {
+    const handleWakeOrOnline = () => {
+      if (document.visibilityState === 'hidden') return;
+      const target = lastTargetRef.current || liveHostUrl || window.location.origin;
+      const pin = lastPinRef.current || localStorage.getItem('remote_pin') || '';
+      if (!pin || (!authedRef.current && connectionState !== 'reconnecting')) return;
+
+      const cOpen = controlWsRef.current?.readyState === WebSocket.OPEN;
+      const sOpen = streamWsRef.current?.readyState === WebSocket.OPEN;
+      if (!cOpen || !sOpen) {
+        reconnAttemptRef.current = 0;
+        connectLiveHostRef.current(target, pin, true);
+        return;
+      }
+
+      const probeStart = performance.now();
+      try {
+        controlWsRef.current?.send(JSON.stringify({ type: 'ping', ts: probeStart }));
+      } catch {
+        reconnAttemptRef.current = 0;
+        connectLiveHostRef.current(target, pin, true);
+        return;
+      }
+
+      if (wakeProbeTimerRef.current) window.clearTimeout(wakeProbeTimerRef.current);
+      wakeProbeTimerRef.current = window.setTimeout(() => {
+        if (lastActivityTsRef.current < probeStart) {
+          reconnAttemptRef.current = 0;
+          connectLiveHostRef.current(target, pin, true);
+        }
+      }, 3000);
+    };
+
+    document.addEventListener('visibilitychange', handleWakeOrOnline);
+    window.addEventListener('online', handleWakeOrOnline);
+    window.addEventListener('pageshow', handleWakeOrOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleWakeOrOnline);
+      window.removeEventListener('online', handleWakeOrOnline);
+      window.removeEventListener('pageshow', handleWakeOrOnline);
+    };
+  }, [connectionState, liveHostUrl]);
 
   // Live ping loop
   useEffect(() => {
@@ -439,7 +572,12 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
     sendControl({ type: 'set_resolution', preset });
   };
 
-  const handleToggleAudio = (enabled: boolean) => {
+  const handleFpsSelect = (fps: number) => {
+    onUpdateSettings({ fps });
+    sendControl({ type: 'set_fps', fps });
+  };
+
+  const handleToggleAudio = async (enabled: boolean) => {
     onUpdateSettings({ audioEnabled: enabled });
     if (!enabled) {
       if (audioWsRef.current) {
@@ -453,47 +591,65 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       }
       if (audioCtxRef.current) {
         try {
-          audioCtxRef.current.close();
+          await audioCtxRef.current.close();
         } catch {
           // ignore
         }
         audioCtxRef.current = null;
       }
-      setAudioStatus('Inactive');
+      setAudioStatus('Nonaktif');
       return;
     }
 
     try {
       const parsed = new URL(/^https?:\/\//i.test(liveHostUrl) ? liveHostUrl : `http://${liveHostUrl}`);
       const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-      const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = new AudioCtor({ sampleRate: 44100 });
+      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtor();
+      await ctx.resume();
       audioCtxRef.current = ctx;
       let nextSchedule = ctx.currentTime + 0.08;
+      let streamRate = 48000;
+      let streamChannels = 2;
 
       const ws = new WebSocket(`${wsProto}//${parsed.host}/ws/audio?token=${encodeURIComponent(sessionTokenRef.current)}`);
       ws.binaryType = 'arraybuffer';
       audioWsRef.current = ws;
-      setAudioStatus('Connecting audio...');
+      setAudioStatus('Menghubungkan audio...');
+
+      ws.onerror = () => {
+        setAudioStatus('Koneksi audio gagal');
+        onUpdateSettings({ audioEnabled: false });
+      };
+
+      ws.onclose = () => {
+        if (audioWsRef.current === ws) {
+          audioWsRef.current = null;
+          setAudioStatus('Nonaktif');
+        }
+      };
 
       ws.onmessage = (ev) => {
         if (typeof ev.data === 'string') {
-          const msg = JSON.parse(ev.data);
+          const msg = JSON.parse(ev.data) as { type?: string; sample_rate?: number; channels?: number; message?: string };
           if (msg.type === 'audio_init') {
-            setAudioStatus(`Active · ${msg.sample_rate} Hz ${msg.channels}ch`);
+            streamRate = msg.sample_rate || 48000;
+            streamChannels = Math.max(1, Math.min(2, msg.channels || 2));
+            setAudioStatus(`Aktif · ${streamRate} Hz ${streamChannels}ch`);
           } else if (msg.type === 'audio_error') {
-            setAudioStatus(`Error: ${msg.message}`);
+            setAudioStatus(`Error: ${msg.message || 'Audio tidak tersedia'}`);
             onUpdateSettings({ audioEnabled: false });
           }
           return;
         }
-        const pcm = new Int16Array(ev.data);
-        const frames = pcm.length / 2;
-        const buffer = ctx.createBuffer(2, frames, 44100);
-        for (let ch = 0; ch < 2; ch++) {
+        const pcm = new Int16Array(ev.data as ArrayBuffer);
+        const frames = Math.floor(pcm.length / streamChannels);
+        if (frames <= 0) return;
+        const buffer = ctx.createBuffer(streamChannels, frames, streamRate);
+        for (let ch = 0; ch < streamChannels; ch++) {
           const chData = buffer.getChannelData(ch);
           for (let i = 0; i < frames; i++) {
-            chData[i] = pcm[i * 2 + ch] / 32768;
+            chData[i] = pcm[i * streamChannels + ch] / 32768;
           }
         }
         const now = ctx.currentTime;
@@ -505,7 +661,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         nextSchedule += buffer.duration;
       };
     } catch {
-      setAudioStatus('Audio connection failed');
+      setAudioStatus('Koneksi audio gagal');
       onUpdateSettings({ audioEnabled: false });
     }
   };
@@ -706,82 +862,128 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       onTouchEnd={handleTouchEnd}
       className="relative w-full h-dvh bg-[#07080A] overflow-hidden select-none touch-none flex items-center justify-center"
     >
-      {/* Auth & Connection Gate */}
-      {connectionState !== 'connected' && (
+      {/* Auth & Connection Gate (Keyboard-Safe Scrollable) */}
+      {connectionState !== 'connected' && connectionState !== 'reconnecting' && (
         <div
           data-ui-chrome="true"
-          className="absolute inset-0 z-40 liquid-stage flex items-center justify-center p-5"
+          className="absolute inset-0 z-40 liquid-stage overflow-y-auto overscroll-contain"
         >
-          <div className="relative z-10 w-full max-w-sm glass-panel rounded-2xl p-6">
-            <div className="flex items-center gap-3 mb-5">
-              <img
-                src={LOGO_URL}
-                alt="AeroCast"
-                className="w-10 h-10 rounded-full shrink-0"
-              />
-              <div className="min-w-0">
-                <h1 className="text-base font-semibold tracking-tight text-[#F3F4F6] truncate">
-                  AeroCast Remote
-                </h1>
-                <p className="text-xs text-[#8B949E] truncate">
-                  Smart Auto-Connect
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-[#9CA3AF]">PIN Akses</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedUrl((v) => !v)}
-                    className="text-[11px] text-[#6B7280] hover:text-[#9CA3AF] cursor-pointer"
-                  >
-                    {showAdvancedUrl ? 'Sembunyikan URL' : 'Ubah URL'}
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={pinInput}
-                    onChange={(e) => setPinInput(e.target.value)}
-                    placeholder="••••"
-                    className="w-full h-11 pl-10 pr-4 rounded-xl glass-well text-base font-mono tracking-[0.35em] text-[#F3F4F6] focus:outline-none focus:border-[#00F0FF]/50"
-                  />
+          <div className="min-h-full w-full flex items-center justify-center p-4 py-8">
+            <div className="relative z-10 w-full max-w-sm glass-panel rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center gap-3 mb-5">
+                <img
+                  src={LOGO_URL}
+                  alt="AeroCast"
+                  className="w-10 h-10 rounded-full shrink-0"
+                />
+                <div className="min-w-0">
+                  <h1 className="text-base font-semibold tracking-tight text-[#F3F4F6] truncate">
+                    AeroCast Remote
+                  </h1>
+                  <p className="text-xs text-[#8B949E] truncate">
+                    Smart Auto-Connect
+                  </p>
                 </div>
               </div>
 
-              {showAdvancedUrl && (
+              <form onSubmit={handleAuthSubmit} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-medium text-[#9CA3AF] mb-1">
-                    Alamat AeroCast
-                  </label>
-                  <input
-                    type="text"
-                    value={liveHostUrl}
-                    onChange={(e) => setLiveHostUrl(e.target.value)}
-                    placeholder="https://xxxx.trycloudflare.com"
-                    className="w-full h-10 px-3 rounded-xl glass-well text-xs font-mono text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none focus:border-[#00F0FF]/50"
-                  />
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-[#9CA3AF]">PIN Akses</label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedUrl((v) => !v)}
+                      className="text-[11px] text-[#6B7280] hover:text-[#9CA3AF] cursor-pointer"
+                    >
+                      {showAdvancedUrl ? 'Sembunyikan URL' : 'Ubah URL'}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={pinInput}
+                      onChange={(e) => setPinInput(e.target.value)}
+                      placeholder="Masukkan PIN 6 digit"
+                      className="w-full h-11 pl-10 pr-4 rounded-xl glass-well text-base font-mono tracking-[0.25em] placeholder:tracking-normal placeholder:text-xs placeholder:text-[#6B7280] text-[#F3F4F6] focus:outline-none focus:border-[#00F0FF]/50"
+                    />
+                  </div>
                 </div>
-              )}
 
-              {authError && (
-                <p className="text-xs text-[#EF4444] leading-relaxed">{authError}</p>
-              )}
+                {showAdvancedUrl && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#9CA3AF] mb-1">
+                      Alamat AeroCast
+                    </label>
+                    <input
+                      type="text"
+                      value={liveHostUrl}
+                      onChange={(e) => setLiveHostUrl(e.target.value)}
+                      placeholder="https://xxxx.trycloudflare.com"
+                      className="w-full h-10 px-3 rounded-xl glass-well text-xs font-mono text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none focus:border-[#00F0FF]/50"
+                    />
+                  </div>
+                )}
 
+                {authError && (
+                  <p className="text-xs text-[#EF4444] leading-relaxed">{authError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={connectionState === 'connecting'}
+                  className="w-full h-11 rounded-xl glass-btn-primary text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                >
+                  {connectionState === 'connecting' ? 'Menghubungkan...' : 'Hubungkan'}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reconnecting Overlay (after phone sleep / network switch) */}
+      {connectionState === 'reconnecting' && (
+        <div
+          data-ui-chrome="true"
+          className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-xs remote-glass rounded-2xl p-5 text-center space-y-3.5">
+            <div className="w-10 h-10 mx-auto rounded-full border-2 border-[#00F0FF]/30 border-t-[#00F0FF] animate-spin" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#F3F4F6]">Menyambung Ulang...</h2>
+              <p className="text-xs text-[#9CA3AF] mt-1">
+                Menghubungkan kembali ke laptop host secara otomatis.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 pt-1">
               <button
-                type="submit"
-                disabled={connectionState === 'connecting'}
-                className="w-full h-11 rounded-xl glass-btn-primary text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                type="button"
+                onClick={() => {
+                  const target = lastTargetRef.current || liveHostUrl || window.location.origin;
+                  const pin = lastPinRef.current || pinInput;
+                  reconnAttemptRef.current = 0;
+                  connectLiveHost(target, pin, true);
+                }}
+                className="w-full h-10 rounded-xl glass-btn-primary text-xs font-semibold cursor-pointer"
               >
-                {connectionState === 'connecting' ? 'Menghubungkan...' : 'Hubungkan'}
+                Sambung Ulang Sekarang
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => {
+                  authedRef.current = false;
+                  cleanupSockets();
+                  setAuthError('');
+                  setConnectionState('locked');
+                }}
+                className="w-full h-9 rounded-xl glass-pill text-xs font-medium cursor-pointer"
+              >
+                Ganti PIN / Host
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -789,56 +991,38 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {/* Top Display Switcher Bar */}
       <div
         data-ui-chrome="true"
-        className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 rounded-xl glass-panel transition-all duration-200 max-w-[94vw] ${
+        className={`absolute top-[max(0.65rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-1.5 py-1 rounded-full remote-glass transition-all duration-200 max-w-[calc(100vw-1.25rem)] overflow-x-auto no-scrollbar ${
           chromeVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none'
         }`}
       >
-        <button
-          type="button"
-          onClick={() => handleSwitchMonitor(1)}
-          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            monitorIdx === 1 ? 'bg-[#20242D] text-[#F3F4F6]' : 'text-[#8B949E] hover:text-[#F3F4F6]'
-          }`}
-        >
-          <Monitor className="w-3.5 h-3.5" />
-          Display 1
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchMonitor(2)}
-          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            monitorIdx === 2 ? 'bg-[#20242D] text-[#F3F4F6]' : 'text-[#8B949E] hover:text-[#F3F4F6]'
-          }`}
-        >
-          <Monitor className="w-3.5 h-3.5" />
-          Display 2
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchMonitor(0)}
-          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            monitorIdx === 0 ? 'bg-[#20242D] text-[#F3F4F6]' : 'text-[#8B949E] hover:text-[#F3F4F6]'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          Combined
-        </button>
+        {monitors.map((mon) => (
+          <button
+            key={mon.index}
+            type="button"
+            onClick={() => handleSwitchMonitor(mon.index)}
+            className={`h-8 px-2.5 sm:px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              monitorIdx === mon.index ? 'bg-[#20242D] text-[#F3F4F6]' : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
+            }`}
+          >
+            {mon.index === 0 ? <Layers className="w-3.5 h-3.5" /> : <Monitor className="w-3.5 h-3.5" />}
+            {mon.name}
+          </button>
+        ))}
 
-        <div className="hidden sm:flex items-center gap-1.5 pl-2 pr-2.5 ml-1 border-l border-white/[0.08] text-[11px] font-mono text-[#8B949E] tabular-nums whitespace-nowrap">
-          <span className="text-[#22C55E]">Live</span>
+        <div className="flex items-center gap-1.5 pl-2 pr-2 ml-0.5 border-l border-white/[0.1] text-[11px] font-mono text-[#9CA3AF] tabular-nums whitespace-nowrap shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+          <span className="text-[#E5E7EB]">{measuredFps} FPS</span>
           <span aria-hidden="true">·</span>
-          <span>{measuredFps} FPS</span>
-          <span aria-hidden="true">·</span>
-          <span>{rttMs} ms</span>
-          <span aria-hidden="true">·</span>
-          <span>{Math.round(streamSettings.scale * 100)}%</span>
+          <span>{rttMs}ms</span>
+          <span className="hidden sm:inline" aria-hidden="true">·</span>
+          <span className="hidden sm:inline">{Math.round(streamSettings.scale * 100)}%</span>
         </div>
 
         {zoomScale > 1.01 && (
           <button
             type="button"
             onClick={resetZoom}
-            className="h-8 px-2.5 rounded-lg text-xs font-mono text-[#60A5FA] hover:bg-white/[0.06] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-8 px-2.5 rounded-full text-xs font-mono text-[#60A5FA] hover:bg-white/[0.06] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             title="Reset Zoom"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -846,14 +1030,16 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          className="h-8 w-8 rounded-lg text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-white/[0.06] inline-flex items-center justify-center shrink-0 cursor-pointer"
-          title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-        >
-          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-        </button>
+        {Boolean(document.fullscreenEnabled) && (
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="h-8 w-8 rounded-full text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-white/[0.06] inline-flex items-center justify-center shrink-0 cursor-pointer"
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+        )}
       </div>
 
       {/* Main Zoomable / Pannable Canvas Surface */}
@@ -861,11 +1047,11 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         style={{
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoomScale})`,
         }}
-        className="will-change-transform flex items-center justify-center w-full h-full p-2 sm:p-4"
+        className="will-change-transform flex items-center justify-center w-full h-full p-0 sm:p-3"
       >
         <canvas
           ref={canvasRef}
-          className="max-w-full max-h-full w-auto h-auto rounded-lg border border-white/[0.08] shadow-2xl cursor-crosshair bg-[#0D1015]"
+          className="max-w-full max-h-full w-auto h-auto sm:rounded-lg sm:border sm:border-white/[0.08] shadow-2xl cursor-crosshair bg-[#0D1015]"
         />
       </div>
 
@@ -876,14 +1062,14 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         onPointerMove={handleScrollRailPointerMove}
         onPointerUp={handleScrollRailPointerUp}
         onPointerCancel={handleScrollRailPointerUp}
-        title="Drag vertically to scroll remote window"
-        className={`absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-32 rounded-xl glass-panel flex flex-col items-center justify-between py-2.5 text-[#8B949E] hover:text-[#F3F4F6] cursor-ns-resize touch-none transition-opacity duration-200 ${
-          chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        title="Geser vertikal untuk scroll layar"
+        className={`absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-7 h-24 rounded-full remote-glass opacity-80 flex flex-col items-center justify-between py-2 text-[#9CA3AF] hover:text-[#F3F4F6] cursor-ns-resize touch-none transition-opacity duration-200 ${
+          chromeVisible && activeSheet === 'none' && !gamepadActive ? 'opacity-80' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <ArrowUp className="w-3.5 h-3.5" />
-        <span className="text-[9px] font-mono tracking-wider">SCR</span>
-        <ArrowDown className="w-3.5 h-3.5" />
+        <ArrowUp className="w-3 h-3" />
+        <span className="text-[8px] font-mono tracking-wider">SCR</span>
+        <ArrowDown className="w-3 h-3" />
       </div>
 
       {/* Virtual Dual Analog Gamepad Overlay */}
@@ -944,27 +1130,27 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         </div>
       )}
 
-      {/* Bottom Ergonomic Control Dock */}
+      {/* Bottom Ergonomic Control Dock (Symmetric Centered) */}
       <div
         data-ui-chrome="true"
-        className={`absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1.5 rounded-2xl glass-panel transition-all duration-200 ${
+        className={`absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 flex items-center justify-center gap-0.5 sm:gap-1 p-1 rounded-2xl remote-glass max-w-[calc(100vw-1.25rem)] transition-all duration-200 ${
           chromeVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-16 pointer-events-none'
         }`}
       >
         <button
           type="button"
           onClick={() => sendControl({ type: 'mouse_click', button: 'left' })}
-          className="h-10 px-3 rounded-xl text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.07] active:bg-[#2F81F7] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          className="h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.07] active:bg-[#2F81F7] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
         >
           <MousePointerClick className="w-4 h-4" />
-          <span>Click</span>
+          <span>Klik</span>
         </button>
         <button
           type="button"
           onClick={() => sendControl({ type: 'mouse_click', button: 'right' })}
-          className="h-10 px-3 rounded-xl text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.07] active:bg-[#2F81F7] whitespace-nowrap cursor-pointer"
+          className="h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.07] active:bg-[#2F81F7] whitespace-nowrap cursor-pointer"
         >
-          Right
+          Kanan
         </button>
 
         <div className="w-px h-5 bg-white/[0.08] mx-0.5" />
@@ -972,11 +1158,12 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveSheet((s) => (s === 'keyboard' ? 'none' : 'keyboard'))}
-          className={`h-10 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+          className={`h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
             activeSheet === 'keyboard'
               ? 'bg-[#2F81F7] text-white'
               : 'text-[#E5E7EB] hover:bg-white/[0.07]'
           }`}
+          title="Keyboard"
         >
           <Keyboard className="w-4 h-4" />
           <span className="hidden sm:inline">Keyboard</span>
@@ -985,9 +1172,10 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         <button
           type="button"
           onClick={() => setGamepadActive((v) => !v)}
-          className={`h-10 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+          className={`h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
             gamepadActive ? 'bg-[#2F81F7] text-white' : 'text-[#E5E7EB] hover:bg-white/[0.07]'
           }`}
+          title="Gamepad"
         >
           <Gamepad2 className="w-4 h-4" />
           <span className="hidden sm:inline">Gamepad</span>
@@ -996,11 +1184,12 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         <button
           type="button"
           onClick={() => setActiveSheet((s) => (s === 'stream' ? 'none' : 'stream'))}
-          className={`h-10 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+          className={`h-10 px-2.5 sm:px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
             activeSheet === 'stream'
               ? 'bg-[#2F81F7] text-white'
               : 'text-[#E5E7EB] hover:bg-white/[0.07]'
           }`}
+          title="Stream & Audio"
         >
           <SlidersHorizontal className="w-4 h-4" />
           <span className="hidden sm:inline">Stream</span>
@@ -1024,24 +1213,46 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
             <ZoomIn className="w-4 h-4" />
           </button>
         </div>
+
+        <div className="w-px h-5 bg-white/[0.08] mx-0.5" />
+
+        <button
+          type="button"
+          onClick={() => setChromeVisible(false)}
+          title="Sembunyikan Kontrol"
+          className="w-9 h-10 rounded-xl flex items-center justify-center text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-white/[0.07] cursor-pointer"
+        >
+          <EyeOff className="w-4 h-4" />
+        </button>
       </div>
 
-      {/* Corner Chrome Visibility Toggle */}
-      <button
-        type="button"
-        data-ui-chrome="true"
-        onClick={() => setChromeVisible((v) => !v)}
-        title={chromeVisible ? 'Hide Controls' : 'Show Controls'}
-        className="absolute bottom-3.5 right-3.5 z-30 w-10 h-10 rounded-xl glass-panel flex items-center justify-center text-[#9CA3AF] hover:text-[#F3F4F6] cursor-pointer"
-      >
-        {chromeVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-      </button>
+      {/* Corner Restore Toggle (shown only when dock is hidden) */}
+      {!chromeVisible && (
+        <button
+          type="button"
+          data-ui-chrome="true"
+          onClick={() => setChromeVisible(true)}
+          title="Tampilkan Kontrol"
+          className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-30 w-10 h-10 rounded-full remote-glass opacity-70 hover:opacity-100 flex items-center justify-center text-[#E5E7EB] cursor-pointer transition-opacity"
+        >
+          <Eye className="w-4 h-4" />
+        </button>
+      )}
+
+      {/* Sheet Backdrop */}
+      {activeSheet !== 'none' && (
+        <div
+          data-ui-chrome="true"
+          onClick={() => setActiveSheet('none')}
+          className="absolute inset-0 z-25 bg-black/45"
+        />
+      )}
 
       {/* Bottom Sheet: Keyboard & Shortcuts */}
       {activeSheet === 'keyboard' && (
         <div
           data-ui-chrome="true"
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg glass-panel rounded-t-2xl p-5"
+          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg remote-glass rounded-t-2xl p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[82dvh] overflow-y-auto"
         >
           <div className="w-10 h-1 rounded-full bg-white/[0.15] mx-auto mb-4" />
           <div className="flex items-center justify-between mb-4">
@@ -1112,11 +1323,11 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       {activeSheet === 'stream' && (
         <div
           data-ui-chrome="true"
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg glass-panel rounded-t-2xl p-5"
+          className="absolute bottom-0 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg remote-glass rounded-t-2xl p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[82dvh] overflow-y-auto"
         >
           <div className="w-10 h-1 rounded-full bg-white/[0.15] mx-auto mb-4" />
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-[#F3F4F6]">Stream Quality & Audio</h2>
+            <h2 className="text-sm font-semibold text-[#F3F4F6]">Kualitas Stream & Audio</h2>
             <button
               type="button"
               onClick={() => setActiveSheet('none')}
@@ -1129,13 +1340,13 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
           <div className="space-y-5">
             <div>
               <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-[#9CA3AF]">Resolution Scale</span>
+                <span className="text-[#9CA3AF]">Skala Resolusi</span>
                 <span className="font-mono text-[#E5E7EB] tabular-nums">
                   {RESOLUTION_MAP[streamSettings.preset].label} · {RESOLUTION_MAP[streamSettings.preset].percent}
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-2">
-                {(['low', 'hd', 'sd', 'full'] as ResolutionPreset[]).map((preset) => {
+                {(['low', 'sd', 'hd', 'full'] as ResolutionPreset[]).map((preset) => {
                   const cfg = RESOLUTION_MAP[preset];
                   const active = streamSettings.preset === preset;
                   return (
@@ -1157,6 +1368,32 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
               </div>
             </div>
 
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="text-[#9CA3AF]">Target FPS</span>
+                <span className="font-mono text-[#E5E7EB] tabular-nums">{streamSettings.fps} FPS</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {[15, 30, 45, 60].map((fpsVal) => {
+                  const active = streamSettings.fps === fpsVal;
+                  return (
+                    <button
+                      key={fpsVal}
+                      type="button"
+                      onClick={() => handleFpsSelect(fpsVal)}
+                      className={`py-2 px-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2F81F7]/15 border-[#2F81F7] text-[#F3F4F6]'
+                          : 'bg-[#181B20] border-white/[0.08] text-[#9CA3AF] hover:text-[#F3F4F6]'
+                      }`}
+                    >
+                      {fpsVal} FPS
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between py-3 border-t border-white/[0.07]">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-lg bg-[#181B20] border border-white/[0.08] flex items-center justify-center text-[#D1D5DB]">
@@ -1167,7 +1404,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
                   )}
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-[#F3F4F6]">Host Audio Loopback</div>
+                  <div className="text-sm font-medium text-[#F3F4F6]">Audio Laptop</div>
                   <div className="text-xs text-[#8B949E]">{audioStatus}</div>
                 </div>
               </div>
@@ -1189,7 +1426,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
             </div>
 
             <p className="text-xs text-[#6B7280]">
-              Per-Monitor DPI v2 aktif — layar dan koordinat kursor presisi 100% tanpa crop pada scaling Windows 125%–150%.
+              Per-Monitor DPI v2 aktif · Aktual {measuredFps} FPS · {rttMs} ms
             </p>
           </div>
         </div>

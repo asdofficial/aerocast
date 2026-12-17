@@ -54,7 +54,7 @@ if not defined PYW_EXE (
 )
 
 :: 2. Cek apakah modul sudah terinstall di PC ini
-"%PY_EXE%" -c "import fastapi, uvicorn, mss, PIL, pyautogui, pynput, sounddevice, numpy, qrcode, requests" >nul 2>&1
+"%PY_EXE%" -c "import fastapi, uvicorn, mss, PIL, pyautogui, pynput, sounddevice, numpy, qrcode, requests, webview, dxcam, simplejpeg" >nul 2>&1
 if %errorlevel% neq 0 (
     echo ============================================================
     echo  Mempersiapkan library AeroCast untuk komputer ini...

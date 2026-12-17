@@ -20,11 +20,33 @@ ICON_NAME    = "icon.ico"
 
 # Cek mode auto-update: Setup_AeroCast.exe --auto-update "<target_dir>"
 AUTO_UPDATE = "--auto-update" in sys.argv
-TARGET_DIR  = DEFAULT_DIR
+TARGET_DIR  = os.path.realpath(DEFAULT_DIR)
+
+
+def _validate_target_dir(candidate: str) -> str:
+    real = os.path.realpath(candidate)
+    default_real = os.path.realpath(DEFAULT_DIR)
+    if real == default_real:
+        return real
+    # Tolak root drive atau folder sistem Windows
+    drive, tail = os.path.splitdrive(real)
+    if not tail or tail in ("\\", "/"):
+        raise ValueError(f"Direktori target tidak valid: {real}")
+    win_dir = os.path.realpath(os.environ.get("WINDIR", "C:\\Windows"))
+    if real.lower().startswith(win_dir.lower()):
+        raise ValueError(f"Direktori sistem tidak diizinkan: {real}")
+    if os.path.isdir(real) and (
+        os.path.exists(os.path.join(real, EXE_NAME))
+        or os.path.exists(os.path.join(real, "MONITORING by aizztea.exe"))
+    ):
+        return real
+    raise ValueError(f"Direktori update tidak dikenali: {real}")
+
+
 if AUTO_UPDATE:
     idx = sys.argv.index("--auto-update")
     if idx + 1 < len(sys.argv) and sys.argv[idx + 1].strip():
-        TARGET_DIR = sys.argv[idx + 1].strip()
+        TARGET_DIR = _validate_target_dir(sys.argv[idx + 1].strip())
 
 
 def get_bundle_dir():
@@ -37,17 +59,22 @@ def get_bundle_dir():
 def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
     try:
         ps = (
-            f'$ws = New-Object -ComObject WScript.Shell; '
-            f'$s = $ws.CreateShortcut("{shortcut_path}"); '
-            f'$s.TargetPath = "{target}"; '
+            '$ws = New-Object -ComObject WScript.Shell; '
+            '$s = $ws.CreateShortcut($env:AC_LNK); '
+            '$s.TargetPath = $env:AC_TARGET; '
+            'if ($env:AC_WORKDIR) { $s.WorkingDirectory = $env:AC_WORKDIR }; '
+            'if ($env:AC_ICON) { $s.IconLocation = $env:AC_ICON }; '
+            '$s.Save()'
         )
-        if working_dir:
-            ps += f'$s.WorkingDirectory = "{working_dir}"; '
-        if icon:
-            ps += f'$s.IconLocation = "{icon}"; '
-        ps += '$s.Save()'
         subprocess.run(
-            ["powershell", "-Command", ps],
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            env={
+                **os.environ,
+                "AC_LNK": shortcut_path,
+                "AC_TARGET": target,
+                "AC_WORKDIR": working_dir or "",
+                "AC_ICON": icon or "",
+            },
             capture_output=True,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         )
@@ -124,19 +151,17 @@ class InstallerApp:
             if AUTO_UPDATE:
                 self._set_status("Menutup aplikasi versi lama...")
                 time.sleep(1.5)
-                # Pastikan proses lama & cloudflared sudah berhenti agar file tidak terkunci
-                subprocess.run(
-                    ["taskkill", "/F", "/IM", EXE_NAME],
-                    capture_output=True,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                # Hentikan hanya proses AeroCast/cloudflared yang berjalan dari folder target
+                ps_kill = (
+                    '$t = [System.IO.Path]::GetFullPath($env:AC_TARGET_DIR).TrimEnd("\\") + "\\"; '
+                    'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | '
+                    'Where-Object { $_.Name -in @("AeroCast.exe","MONITORING by aizztea.exe","cloudflared.exe") -and '
+                    '$_.ExecutablePath -and $_.ExecutablePath.StartsWith($t, [System.StringComparison]::OrdinalIgnoreCase) } | '
+                    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
                 )
                 subprocess.run(
-                    ["taskkill", "/F", "/IM", "MONITORING by aizztea.exe"],
-                    capture_output=True,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-                )
-                subprocess.run(
-                    ["taskkill", "/F", "/IM", "cloudflared.exe"],
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_kill],
+                    env={**os.environ, "AC_TARGET_DIR": TARGET_DIR},
                     capture_output=True,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
                 )
@@ -150,6 +175,8 @@ class InstallerApp:
                 for f in files:
                     all_files.append(os.path.join(r, f))
             total = len(all_files)
+            if total == 0:
+                raise RuntimeError("Bundle instalasi kosong.")
 
             self._set_status("Menyiapkan folder instalasi...")
             os.makedirs(dst, exist_ok=True)

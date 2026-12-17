@@ -1,13 +1,51 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Minus, X } from 'lucide-react';
-import { ConnectedDevice, ConnectionState, HostConfig, StreamSettings } from './types';
+import { ConnectedDevice, ConnectionState, HostConfig, ResolutionPreset, StreamSettings } from './types';
 import { RemoteDeskView } from './components/RemoteDeskView';
 import { HostConsoleView } from './components/HostConsoleView';
 
 const LOGO_URL = '/logo.png';
 
+interface PyWebViewBridge {
+  api?: {
+    get_host_token?: () => Promise<string>;
+    minimize?: () => void;
+    close?: () => void;
+  };
+}
+
+interface HostInfoClientDTO {
+  id?: string;
+  ip: string;
+  device?: string;
+  route?: 'WiFi LAN' | 'Cloudflare Tunnel';
+  ssid?: string;
+}
+
+interface HostInfoResponse {
+  hostName?: string;
+  localIp?: string;
+  port?: number;
+  tunnelUrl?: string;
+  pin?: string;
+  version?: string;
+  buildDate?: string;
+  settings?: {
+    preset?: ResolutionPreset;
+    scale?: number;
+    fps?: number;
+    quality?: number;
+    dirtyFrameSkip?: boolean;
+    antiSleep?: boolean;
+  };
+  clients?: HostInfoClientDTO[];
+}
+
+function getPyWebView(): PyWebViewBridge | undefined {
+  return (window as unknown as { pywebview?: PyWebViewBridge }).pywebview;
+}
+
 const urlParams = new URLSearchParams(window.location.search);
-const HOST_TOKEN = urlParams.get('ht') || '';
 const IS_NATIVE_GLASS = urlParams.get('glass') === '1';
 if (IS_NATIVE_GLASS) {
   document.documentElement.classList.add('native-glass-mode');
@@ -15,28 +53,24 @@ if (IS_NATIVE_GLASS) {
 const IS_LOCAL_HOST = (() => {
   const h = window.location.hostname;
   if (urlParams.get('remote') === '1') return false;
-  if (urlParams.get('host') === '1' && HOST_TOKEN) return true;
-  return (h === '127.0.0.1' || h === 'localhost') && Boolean(HOST_TOKEN);
+  if (urlParams.get('host') === '1') return true;
+  return h === '127.0.0.1' || h === 'localhost';
 })();
-
-if (HOST_TOKEN) {
-  window.history.replaceState({}, '', IS_LOCAL_HOST ? '/?host=1' : '/');
-}
 
 const INITIAL_HOST_CONFIG: HostConfig = {
   hostName: 'AeroCast',
   localIp: window.location.hostname || '127.0.0.1',
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
-  pin: '1234',
-  version: '0.1.3',
-  buildDate: '13 Dec 2026',
+  pin: '',
+  version: '0.1.6',
+  buildDate: '17 Dec 2026',
 };
 
 const INITIAL_STREAM_SETTINGS: StreamSettings = {
-  preset: 'sd',
+  preset: 'hd',
   scale: 0.75,
-  fps: 25,
+  fps: 30,
   quality: 55,
   dirtyFrameSkip: true,
   dpiAware: true,
@@ -53,56 +87,109 @@ export default function App() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('locked');
   const [liveHostUrl, setLiveHostUrl] = useState<string>(window.location.origin);
   const [logoErr, setLogoErr] = useState<boolean>(false);
-  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'updating'>('idle');
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'updating' | 'error'>('idle');
   const [remoteVer, setRemoteVer] = useState<string>('');
+  const [updateError, setUpdateError] = useState<string>('');
+  const hostTokenRef = useRef<string>('');
+  const lastSnapRef = useRef<{ host: string; settings: string; devices: string }>({
+    host: '',
+    settings: '',
+    devices: '',
+  });
+
+  const buildHostHeaders = (extra?: Record<string, string>): Record<string, string> => {
+    const h: Record<string, string> = { ...(extra ?? {}) };
+    if (hostTokenRef.current) {
+      h['X-Host-Token'] = hostTokenRef.current;
+    }
+    return h;
+  };
 
   useEffect(() => {
-    if (!isHost || !HOST_TOKEN) return;
+    if (!isHost) return;
     let active = true;
+
+    const resolveToken = async () => {
+      if (hostTokenRef.current) return;
+      try {
+        const bridge = getPyWebView();
+        if (bridge?.api?.get_host_token) {
+          const tok = await bridge.api.get_host_token();
+          if (tok) hostTokenRef.current = tok;
+        }
+      } catch {
+        // cookie auth fallback
+      }
+    };
+
     const syncHostInfo = async () => {
+      await resolveToken();
       try {
         const res = await fetch('/api/host-info', {
-          headers: { 'X-Host-Token': HOST_TOKEN },
+          headers: buildHostHeaders(),
+          credentials: 'same-origin',
         });
         if (!res.ok || !active) return;
-        const data = await res.json();
-        setHostConfig((prev) => ({
-          ...prev,
-          hostName: data.hostName || prev.hostName,
-          localIp: data.localIp || prev.localIp,
-          port: data.port || prev.port,
-          tunnelUrl: data.tunnelUrl || prev.tunnelUrl,
-          pin: data.pin || prev.pin,
-          version: data.version || prev.version,
-          buildDate: data.buildDate || prev.buildDate,
-        }));
-        if (data.settings) {
-          setStreamSettings((prev) => ({
+        const data = (await res.json()) as HostInfoResponse;
+
+        setHostConfig((prev) => {
+          const next: HostConfig = {
             ...prev,
-            preset: data.settings.preset || prev.preset,
-            scale: data.settings.scale ?? prev.scale,
-            fps: data.settings.fps ?? prev.fps,
-            quality: data.settings.quality ?? prev.quality,
-          }));
+            hostName: data.hostName || prev.hostName,
+            localIp: data.localIp || prev.localIp,
+            port: data.port || prev.port,
+            tunnelUrl: data.tunnelUrl || prev.tunnelUrl,
+            pin: data.pin || prev.pin,
+            version: data.version || prev.version,
+            buildDate: data.buildDate || prev.buildDate,
+          };
+          const sig = JSON.stringify(next);
+          if (sig === lastSnapRef.current.host) return prev;
+          lastSnapRef.current.host = sig;
+          return next;
+        });
+
+        if (data.settings) {
+          const ds = data.settings;
+          setStreamSettings((prev) => {
+            const next: StreamSettings = {
+              ...prev,
+              preset: ds.preset || prev.preset,
+              scale: ds.scale ?? prev.scale,
+              fps: ds.fps ?? prev.fps,
+              quality: ds.quality ?? prev.quality,
+              dirtyFrameSkip: ds.dirtyFrameSkip ?? prev.dirtyFrameSkip,
+              antiSleep: ds.antiSleep ?? prev.antiSleep,
+            };
+            const sig = JSON.stringify(next);
+            if (sig === lastSnapRef.current.settings) return prev;
+            lastSnapRef.current.settings = sig;
+            return next;
+          });
         }
+
         if (Array.isArray(data.clients)) {
-          setDevices(
-            data.clients.map((c: any) => ({
-              id: c.id || c.ip,
-              device: c.device || 'Perangkat Lain',
-              ip: c.ip,
-              route: c.route || 'WiFi LAN',
-              ssid: c.ssid || 'WiFi',
-              connectedAt: 'Aktif',
-              latencyMs: 12,
-              active: true,
-            }))
-          );
+          const mapped: ConnectedDevice[] = data.clients.map((c) => ({
+            id: c.id || c.ip,
+            device: c.device || 'Perangkat Lain',
+            ip: c.ip,
+            route: c.route || 'WiFi LAN',
+            ssid: c.ssid || 'WiFi',
+            connectedAt: 'Aktif',
+            latencyMs: 12,
+            active: true,
+          }));
+          const sig = JSON.stringify(mapped);
+          if (sig !== lastSnapRef.current.devices) {
+            lastSnapRef.current.devices = sig;
+            setDevices(mapped);
+          }
         }
       } catch {
         // ignore if offline
       }
     };
+
     syncHostInfo();
     const timer = window.setInterval(syncHostInfo, 2500);
     return () => {
@@ -113,10 +200,11 @@ export default function App() {
 
   const handleUpdateHostConfig = (partial: Partial<HostConfig>) => {
     setHostConfig((prev) => ({ ...prev, ...partial }));
-    if (partial.pin && HOST_TOKEN) {
+    if (partial.pin) {
       fetch('/api/pin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Host-Token': HOST_TOKEN },
+        headers: buildHostHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ pin: partial.pin }),
       }).catch(() => {});
     }
@@ -125,34 +213,40 @@ export default function App() {
   const handleUpdateSettings = (partial: Partial<StreamSettings>) => {
     setStreamSettings((prev) => {
       const next = { ...prev, ...partial };
-      if (HOST_TOKEN) {
-        fetch('/api/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Host-Token': HOST_TOKEN },
-          body: JSON.stringify({ scale: next.scale, fps: next.fps, quality: next.quality }),
-        }).catch(() => {});
-      }
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: buildHostHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          scale: next.scale,
+          fps: next.fps,
+          quality: next.quality,
+          dirtyFrameSkip: next.dirtyFrameSkip,
+          antiSleep: next.antiSleep,
+        }),
+      }).catch(() => {});
       return next;
     });
   };
 
   const handleDisconnectDevice = (id: string) => {
     setDevices((prev) => prev.filter((d) => d.id !== id));
-    if (HOST_TOKEN) {
-      fetch(`/api/clients/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: { 'X-Host-Token': HOST_TOKEN },
-      }).catch(() => {});
-    }
+    fetch(`/api/clients/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: buildHostHeaders(),
+      credentials: 'same-origin',
+    }).catch(() => {});
   };
 
   const handleCheckUpdate = async () => {
     setUpdateStatus('checking');
+    setUpdateError('');
     try {
       const res = await fetch('/api/check-update', {
-        headers: { 'X-Host-Token': HOST_TOKEN },
+        headers: buildHostHeaders(),
+        credentials: 'same-origin',
       });
-      const data = await res.json();
+      const data = (await res.json()) as { hasUpdate?: boolean; remoteVersion?: string };
       if (data.hasUpdate) {
         setRemoteVer(data.remoteVersion || '');
         setUpdateStatus('available');
@@ -166,13 +260,23 @@ export default function App() {
 
   const handleInstallUpdate = async () => {
     setUpdateStatus('updating');
+    setUpdateError('');
     try {
-      await fetch('/api/trigger-update', {
+      const res = await fetch('/api/trigger-update', {
         method: 'POST',
-        headers: { 'X-Host-Token': HOST_TOKEN },
+        headers: buildHostHeaders(),
+        credentials: 'same-origin',
       });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { message?: string };
+        setUpdateError(errData.message || 'Gagal memverifikasi pembaruan.');
+        setUpdateStatus('error');
+        window.setTimeout(() => setUpdateStatus('available'), 4000);
+      }
     } catch {
-      setUpdateStatus('available');
+      setUpdateError('Gagal mengunduh pembaruan.');
+      setUpdateStatus('error');
+      window.setTimeout(() => setUpdateStatus('available'), 4000);
     }
   };
 
@@ -227,6 +331,11 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {updateStatus === 'error' && updateError && (
+              <span className="text-[11px] text-[#F87171] max-w-[180px] truncate" title={updateError}>
+                {updateError}
+              </span>
+            )}
             {updateStatus === 'available' ? (
               <button
                 type="button"
@@ -262,15 +371,15 @@ export default function App() {
               <>
                 <button
                   type="button"
-                  onClick={() => (window as any).pywebview?.api?.minimize?.()}
+                  onClick={() => getPyWebView()?.api?.minimize?.()}
                   className="glass-pill w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer"
-                  title="Minimize"
+                  title="Perkecil"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => (window as any).pywebview?.api?.close?.()}
+                  onClick={() => getPyWebView()?.api?.close?.()}
                   className="glass-pill w-8 h-8 rounded-lg inline-flex items-center justify-center hover:!bg-[#DC2626]/70 hover:!border-[#EF4444]/60 cursor-pointer"
                   title="Tutup"
                 >

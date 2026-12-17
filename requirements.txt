@@ -8,3 +8,6 @@ sounddevice
 numpy
 qrcode
 requests
+pywebview
+dxcam
+simplejpeg

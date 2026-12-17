@@ -159,12 +159,15 @@ def clean_port_if_busy(port: int):
     if not is_port_in_use(port):
         return
     try:
-        cmd = (
-            f'Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue | '
-            f'ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}'
+        ps_cmd = (
+            'Get-NetTCPConnection -LocalPort ([int]$env:AC_PORT) -ErrorAction SilentlyContinue | '
+            'ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; '
+            'if ($p -and $p.ProcessName -in @("AeroCast","python","pythonw")) { '
+            'Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }'
         )
         subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            env={**os.environ, "AC_PORT": str(int(port))},
             capture_output=True,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
         )
@@ -218,19 +221,23 @@ def start_tunnel_watchdog(port: int, base_dir: str, stop_event: threading.Event,
             if on_error and not stop_event.is_set():
                 on_error(str(ex))
         finally:
+            try:
+                if proc and proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
             proc_holder[0] = None
 
         if stop_event.is_set():
             break
         stop_event.wait(4.0)
 
-ACCESS_PIN = "1234"
-
 # Resolution presets (label -> scale value sent to server)
 RESOLUTION_PRESETS = {
-    "HD (50%)": 0.50,
-    "SD (75%)": 0.75,
-    "Full (100%)": 1.0,
+    "Hemat (35%)": 0.35,
+    "Cepat (50%)": 0.50,
+    "HD (75%)": 0.75,
+    "Penuh (100%)": 1.0,
 }
 
 # --------------------------------------------------------------------------- #
@@ -289,17 +296,24 @@ class AeroCastGUI:
             target_path = sys.executable if getattr(sys, 'frozen', False) else os.path.join(base_dir, "Run AeroCast.bat")
             icon_path = os.path.join(base_dir, "icon.ico")
             ps_script = (
-                f'$sh = New-Object -ComObject WScript.Shell; '
-                f'$s = $sh.CreateShortcut(\'{lnk_path}\'); '
-                f'$s.TargetPath = \'{target_path}\'; '
-                f'$s.WorkingDirectory = \'{base_dir}\'; '
-                f'$s.IconLocation = \'{icon_path},0\'; '
-                f'$s.Description = \'AeroCast - Smart Remote Screen Mirroring\'; '
-                f'$s.Save()'
+                '$sh = New-Object -ComObject WScript.Shell; '
+                '$s = $sh.CreateShortcut($env:AC_LNK); '
+                '$s.TargetPath = $env:AC_TARGET; '
+                '$s.WorkingDirectory = $env:AC_WORKDIR; '
+                '$s.IconLocation = "$env:AC_ICON,0"; '
+                '$s.Description = "AeroCast - Smart Remote Screen Mirroring"; '
+                '$s.Save()'
             )
             subprocess.Popen(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
-                creationflags=subprocess.CREATE_NO_WINDOW
+                env={
+                    **os.environ,
+                    "AC_LNK": lnk_path,
+                    "AC_TARGET": target_path,
+                    "AC_WORKDIR": base_dir,
+                    "AC_ICON": icon_path,
+                },
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except Exception:
             pass
@@ -372,7 +386,7 @@ class AeroCastGUI:
         # PIN
         tk.Label(
             bg_canvas,
-            text=f"🔑 PIN Keamanan: {ACCESS_PIN} (Auto-login di HP)",
+            text=f"🔑 PIN Keamanan: {server.ACCESS_PIN} (Acak tiap sesi)",
             font=("Segoe UI", 10, "bold"), fg="#facc15", bg="#0f172a", padx=10, pady=2
         ).pack(pady=6)
 
@@ -406,7 +420,7 @@ class AeroCastGUI:
             fg="#cbd5e1", bg="#0f172a"
         ).pack(side="left")
 
-        self.res_var = tk.StringVar(value="SD (75%)")
+        self.res_var = tk.StringVar(value="HD (75%)")
         res_menu = ttk.Combobox(
             res_row, textvariable=self.res_var,
             values=list(RESOLUTION_PRESETS.keys()),
@@ -707,27 +721,16 @@ class AeroCastGUI:
         bar.pack(pady=(0, 12))
 
         def _download():
-            import tempfile
             try:
-                tmp_exe = os.path.join(tempfile.gettempdir(), "Setup_AeroCast.exe")
-                with requests.get(self.DIRECT_UPDATE_URL, stream=True, timeout=30) as resp:
-                    resp.raise_for_status()
-                    total = int(resp.headers.get("content-length", 0))
-                    downloaded = 0
-                    with open(tmp_exe, "wb") as f:
-                        for chunk in resp.iter_content(chunk_size=65536):
-                            if not chunk:
-                                continue
-                            f.write(chunk)
-                            downloaded += len(chunk)
-                            if total > 0:
-                                pct = int(downloaded * 100 / total)
-                                mb_done = downloaded / (1024 * 1024)
-                                mb_tot  = total / (1024 * 1024)
-                                self.root.after(0, lambda p=pct, d=mb_done, t=mb_tot: (
-                                    bar.config(value=p),
-                                    lbl.config(text=f"⬇️ Mengunduh update... {p}% ({d:.1f}/{t:.1f} MB)")
-                                ))
+                def _on_prog(done, total):
+                    pct = int(done * 100 / total)
+                    mb_done = done / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024)
+                    self.root.after(0, lambda p=pct, d=mb_done, t=mb_tot: (
+                        bar.config(value=p),
+                        lbl.config(text=f"⬇️ Mengunduh & verifikasi... {p}% ({d:.1f}/{t:.1f} MB)")
+                    ))
+                tmp_exe = server._download_and_verify_update(progress_cb=_on_prog)
                 self.root.after(0, lambda: lbl.config(text="🚀 Memasang pembaruan..."))
                 subprocess.Popen([tmp_exe, "--auto-update", get_app_dir()])
                 self.root.after(300, self.on_close)
@@ -735,7 +738,7 @@ class AeroCastGUI:
                 err_msg = str(ex)
                 self.root.after(0, lambda: (
                     win.destroy(),
-                    messagebox.showerror("Gagal Update", f"Gagal mengunduh update:\n{err_msg}")
+                    messagebox.showerror("Gagal Update", f"Gagal mengunduh/verifikasi update:\n{err_msg}")
                 ))
 
         threading.Thread(target=_download, daemon=True).start()
@@ -775,6 +778,9 @@ def find_app_browser():
 class WindowAPI:
     def __init__(self):
         self._win = None
+
+    def get_host_token(self):
+        return server.HOST_SECRET
 
     def minimize(self):
         if self._win:
@@ -837,7 +843,40 @@ def _enable_win11_acrylic(win, icon_path: str):
         dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
         dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)  # Dark mode
         dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)  # DWMWCP_ROUND
-        dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(3)), 4)  # DWMSBT_TRANSIENTWINDOW (Acrylic)
+        dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(1)), 4)  # DWMSBT_NONE
+
+        class ACCENT_POLICY(ctypes.Structure):
+            _fields_ = [
+                ("AccentState", ctypes.c_int),
+                ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint32),
+                ("AnimationId", ctypes.c_int),
+            ]
+
+        class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+            _fields_ = [
+                ("Attrib", ctypes.c_int),
+                ("pvData", ctypes.c_void_p),
+                ("cbData", ctypes.c_size_t),
+            ]
+
+        user32 = ctypes.windll.user32
+        SetWindowCompositionAttribute = user32.SetWindowCompositionAttribute
+        SetWindowCompositionAttribute.argtypes = [wintypes.HWND, ctypes.POINTER(WINDOWCOMPOSITIONATTRIBDATA)]
+        SetWindowCompositionAttribute.restype = wintypes.BOOL
+
+        accent = ACCENT_POLICY(4, 2, 0x10100A06, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND (~6% base)
+        data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.cast(ctypes.byref(accent), ctypes.c_void_p), ctypes.sizeof(accent))
+        SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
+
+        def _reapply():
+            time.sleep(0.4)
+            try:
+                dwmapi.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(1)), 4)
+                SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
+            except Exception:
+                pass
+        threading.Thread(target=_reapply, daemon=True).start()
 
         if icon_path and os.path.exists(icon_path):
             user32 = ctypes.windll.user32
@@ -862,7 +901,7 @@ def _enable_win11_acrylic(win, icon_path: str):
         pass
 
 
-def run_aistudio_desktop():
+def run_desktop_app():
     import time
     port = 8765
     base_dir = get_app_dir()
@@ -919,13 +958,13 @@ def run_aistudio_desktop():
     try:
         import webview
         api = WindowAPI()
-        url = f"http://127.0.0.1:{port}/?host=1&glass=1&ht={server.HOST_SECRET}"
+        url = f"http://127.0.0.1:{port}/?host=1&glass=1&v={VERSION}"
         win = webview.create_window(
             "AeroCast",
             url=url,
             js_api=api,
-            width=790,
-            height=520,
+            width=780,
+            height=546,
             resizable=False,
             frameless=True,
             easy_drag=False,
@@ -966,7 +1005,7 @@ def run_aistudio_desktop():
         os.makedirs(profile_dir, exist_ok=True)
         ui_proc = subprocess.Popen([
             browser_exe,
-            f"--app=http://127.0.0.1:{port}/?host=1&ht={server.HOST_SECRET}",
+            f"--app=http://127.0.0.1:{port}/host-init?code={server.HOST_BOOTSTRAP_CODE}",
             f"--user-data-dir={profile_dir}",
             "--window-size=800,560",
             "--no-first-run",
@@ -997,7 +1036,7 @@ def run_aistudio_desktop():
 
 if __name__ == "__main__":
     try:
-        if run_aistudio_desktop() is False:
+        if run_desktop_app() is False:
             root = tk.Tk()
             app = AeroCastGUI(root)
             root.mainloop()
