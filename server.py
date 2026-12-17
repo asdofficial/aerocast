@@ -600,7 +600,7 @@ def get_host_info():
     base_dir = get_app_dir()
     tunnel = _read_tunnel_url()
 
-    ver, build_date = "0.1.6", "-"
+    ver, build_date = "0.1.7", "-"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             parts = f.read().strip().split("|")
@@ -709,7 +709,7 @@ def _download_and_verify_update(expected_sha256: str = "", progress_cb=None) -> 
 def api_check_update():
     import requests
     base_dir = get_app_dir()
-    local_ver = "0.1.6"
+    local_ver = "0.1.7"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             local_ver = f.read().strip().split("|")[0].strip()

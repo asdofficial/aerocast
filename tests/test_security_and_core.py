@@ -63,7 +63,7 @@ class AeroCastSecurityAndCoreTests(unittest.TestCase):
             timeout=2,
         )
         self.assertEqual(r_hdr.status_code, 200)
-        self.assertEqual(r_hdr.json().get("version"), "0.1.6")
+        self.assertEqual(r_hdr.json().get("version"), "0.1.7")
 
         sess = requests.Session()
         r_init = sess.get(
@@ -158,6 +158,9 @@ class AeroCastSecurityAndCoreTests(unittest.TestCase):
             ac_installer._validate_target_dir(r"C:\\")
         default_real = os.path.realpath(ac_installer.DEFAULT_DIR)
         self.assertEqual(ac_installer._validate_target_dir(default_real), default_real)
+        self.assertTrue(os.path.isdir(ac_installer._get_desktop_dir()))
+        icon_p = ac_installer._resolve_icon_path(os.path.join(ROOT_DIR, "dist", "AeroCast"))
+        self.assertTrue(icon_p.endswith("icon.ico") and os.path.exists(icon_p))
 
 
 if __name__ == "__main__":

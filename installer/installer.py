@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+import ctypes
 import shutil
 import subprocess
 import threading
@@ -56,6 +57,34 @@ def get_bundle_dir():
     return os.path.join(os.path.dirname(__file__), "..", "dist", APP_NAME)
 
 
+def _get_desktop_dir() -> str:
+    if os.name == 'nt':
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(0, 0x0010, 0, 0, buf) == 0 and buf.value:
+                if os.path.isdir(buf.value):
+                    return buf.value
+        except Exception:
+            pass
+    return os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
+
+
+def _resolve_icon_path(base_dir: str) -> str:
+    for rel in (ICON_NAME, os.path.join("_internal", ICON_NAME)):
+        p = os.path.join(base_dir, rel)
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+def _refresh_shell_icons():
+    if os.name == 'nt':
+        try:
+            ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+        except Exception:
+            pass
+
+
 def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
     try:
         ps = (
@@ -92,8 +121,8 @@ class InstallerApp:
         self.root.configure(bg="#0f172a")
 
         try:
-            icon_path = os.path.join(get_bundle_dir(), ICON_NAME)
-            if os.path.exists(icon_path):
+            icon_path = _resolve_icon_path(get_bundle_dir())
+            if icon_path:
                 self.root.iconbitmap(icon_path)
         except Exception:
             pass
@@ -191,16 +220,18 @@ class InstallerApp:
                 self._set_status(f"Menyalin: {os.path.basename(src_file)}")
 
             target = os.path.join(dst, EXE_NAME)
-            icon   = os.path.join(dst, ICON_NAME)
+            icon   = f"{target},0"
 
             self._set_status("Membuat shortcut...")
-            desktop  = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
-            create_shortcut(target, os.path.join(desktop, f"{APP_NAME}.lnk"), icon=icon, working_dir=dst)
+            desktop = _get_desktop_dir()
+            if desktop:
+                create_shortcut(target, os.path.join(desktop, f"{APP_NAME}.lnk"), icon=icon, working_dir=dst)
 
             start_menu = os.path.join(
                 os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs"
             )
             create_shortcut(target, os.path.join(start_menu, f"{APP_NAME}.lnk"), icon=icon, working_dir=dst)
+            _refresh_shell_icons()
 
             self._set_progress(100)
             self._set_status("Selesai! ✅")

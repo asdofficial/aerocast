@@ -63,7 +63,7 @@ const INITIAL_HOST_CONFIG: HostConfig = {
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '',
-  version: '0.1.6',
+  version: '0.1.7',
   buildDate: '17 Dec 2026',
 };
 
