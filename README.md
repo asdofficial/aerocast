@@ -4,39 +4,46 @@
 
 Remote screen mirroring and control from any mobile or desktop browser, with no client app required.
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-2563eb?style=flat-square)](https://github.com/asdofficial/aerocast)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](requirements.txt)
-[![License: MIT](https://img.shields.io/badge/License-MIT-71717a?style=flat-square)](LICENSE)
+Part of **ASD Open Source Project**.
 
-[Indonesian Guide](PANDUAN_PAKAI.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0284c7?style=flat-square)](https://github.com/asdofficial/aerocast)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-0ea5e9?style=flat-square)](requirements.txt)
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748b?style=flat-square)](LICENSE)
+
+[Panduan Bahasa Indonesia](PANDUAN_PAKAI.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md)
 
 </div>
 
-AeroCast turns a Windows PC into a browser-accessible remote desktop host. You scan a QR code or open the generated link in Safari, Chrome, or another modern browser to view the screen and send mouse, keyboard, and touch input.
+AeroCast turns a Windows PC into a browser-accessible remote desktop host. Scan the QR code or open the link in Safari, Chrome, or any modern browser to view the screen and send mouse, keyboard, and touch input.
 
 ## Features
 
-- Smart connection routing: generates a single link and QR code that works on local Wi-Fi or over an external tunnel when you are away from the local network.
-- DPI-aware full-frame capture: handles Windows display scaling (100%, 125%, 150%) without cropping edges.
-- Anti-sleep host mode: keeps the Windows display and system awake while a session is active via `SetThreadExecutionState`.
-- Audio streaming: supports WASAPI loopback audio streaming directly to the client browser.
-- Multi-monitor and touch input: switch between individual monitors or combined views, with pinch-to-zoom and virtual pointer controls.
-- PIN protection: requires a PIN on connection (defaults to `1234`, configurable in the host window).
+- **LAN-first by default, opt-in Internet Tunnel**: starts on local Wi-Fi only so your desktop is never exposed publicly without explicit consent. Enable **Akses Internet (Tunnel)** from the Host Console whenever you need remote access outside local Wi-Fi.
+- **High-FPS GPU capture & SIMD JPEG**: uses `dxcam` (DXGI Desktop Duplication) + `simplejpeg` (`libjpeg-turbo`) with automatic `mss`/`Pillow` fallback, supporting 15 / 30 / 45 / 60 FPS and Fast/Sharp scaling filters.
+- **Native WASAPI Audio Loopback**: streams Windows 10/11 system audio directly via `pyaudiowpatch` without requiring Stereo Mix setup (with automatic fallback and client drift clamping).
+- **Per-Monitor DPI v2 & Multi-Monitor**: accurate screen capture and pointer mapping across 100%, 125%, and 150% Windows scaling.
+- **Session Security**: generates a random 6-digit PIN per session (minimum 6 characters; changing PIN immediately revokes active sessions), bounded LRU rate-limiting, Origin CSWSH checks, first-frame WebSocket token authentication, CSP headers, and SHA-256 verified auto-updates.
+- **Compact Pro UI (Dark & Light Mode)**: follows your system theme automatically with a quick toggle and seamless thin custom titlebar.
 
 ## Architecture
 
-- Host application (`app.py`): Tkinter desktop UI for starting the server, managing the PIN, and displaying the connection QR code.
-- Streaming server (`server.py`): FastAPI and Uvicorn backend handling WebSocket frame/audio streaming and input injection (`mss`, `Pillow`, `pyautogui`, `pynput`, `sounddevice`).
-- Web client (`src/`): React, TypeScript, Vite, and Tailwind CSS interface bundled into a single-file build (`vite-plugin-singlefile`).
-- Packaging (`AeroCast.spec`, `installer/`): PyInstaller build configuration and Windows installer scripts.
+- **Host Launcher (`app.py`)**: native `pywebview` (WebView2) desktop window with frameless thin titlebar, sleep prevention, and Edge/Chrome `--app` fallback.
+- **Streaming Server (`server.py`)**: FastAPI + Uvicorn backend (`lifespan` managed) handling capture, WASAPI loopback audio, input injection, and opt-in Cloudflare Tunnel management.
+- **Web Client (`src/`)**: React 19, TypeScript, Vite, and Tailwind CSS v4 bundled into a single-file output (`web_dist/index.html`).
+- **Build & Packaging (`build_release.py`, `AeroCast.spec`, `installer/`)**: automated QA gate + clean PyInstaller packaging + `SHA256SUMS.txt`.
+
+## Verification & Code Signing Notice
+
+- **Authenticode status**: `NotSigned` (independent open-source build without a commercial EV code-signing certificate).
+- **Integrity verification**: every release publishes `SHA256SUMS.txt` and `Setup_AeroCast.exe.sha256`. The built-in updater enforces mandatory SHA-256 verification before launching any update.
 
 ## Quick start
 
 ### Option 1: Portable launcher (Windows)
 
-1. Ensure Python 3.10 or newer is installed on the host PC.
-2. Run `Run AeroCast.bat`. Missing Python packages from `requirements.txt` are installed automatically on first run.
-3. Scan the QR code from your phone or open the displayed URL in a browser, then enter the PIN (`1234` by default).
+1. Ensure Python 3.10+ is installed on the host PC.
+2. Run `Run AeroCast.bat` (installs packages from `requirements.txt` automatically on first run).
+3. Scan the QR code on your phone (same Wi-Fi) and enter the **random 6-digit PIN** shown in the Host Console.
 
 ### Option 2: Run from source
 
@@ -53,16 +60,17 @@ pip install -r requirements.txt
 python app.py
 ```
 
-## Development
+## Development & Verification Gate
 
 ```powershell
-# Frontend dev server, typecheck, and lint
-npm run dev
+# Frontend checks
 npm run lint
+npx tsc --noEmit
 npm run build
 
-# Quick Python syntax check
-python -m py_compile app.py server.py installer/installer.py
+# Python syntax & test suite
+python -m py_compile app.py server.py publish_release.py installer/installer.py build_release.py
+pytest -v
 ```
 
-See [PANDUAN_PAKAI.md](PANDUAN_PAKAI.md) for the Indonesian usage guide, [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, and [SECURITY.md](SECURITY.md) for security notes. Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE) — **ASD Open Source Project**.

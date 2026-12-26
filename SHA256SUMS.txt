@@ -1,0 +1,3 @@
+# AeroCast Release Checksums (Authenticode: NotSigned)
+d02ad8edd7d5294583e3d9812a4d5cf9fadf1e7545d0da8b1ab081cecf823daa  Setup_AeroCast.exe
+d67a841c3d1c4f8b219fc0efe6f0d5f36ca9035f5f26a1418eb597e9372ed243  AeroCast.exe

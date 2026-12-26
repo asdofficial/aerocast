@@ -19,15 +19,18 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npx tsc --noEmit
       - run: npm run build
 
-  python-syntax:
-    runs-on: ubuntu-latest
+  python-tests:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
-      - run: python -m py_compile app.py server.py installer/installer.py
+      - run: pip install -r requirements.txt pytest websockets
+      - run: python -m py_compile app.py server.py publish_release.py installer/installer.py build_release.py tests/test_security_and_core.py
+      - run: pytest -v

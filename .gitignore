@@ -3,9 +3,14 @@ dist/
 web_dist/
 build/
 installer/build/
+installer/dist/
 installer/*.exe
 cloudflared.exe
+github_token.txt
 github_token*.txt
+*token*
+*.pem
+*.key
 *.log
 tunnel.json
 tunnel.json.tmp
@@ -13,7 +18,7 @@ __pycache__/
 *.pyc
 *.tsbuildinfo
 .env
-.env.local
+.env.*
 *.rar
 *.zip
 *.lnk

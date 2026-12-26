@@ -14,14 +14,21 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, 'w')
 
-APP_NAME     = "AeroCast"
-DEFAULT_DIR  = os.path.join(os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"), "Programs", APP_NAME)
-EXE_NAME     = "AeroCast.exe"
-ICON_NAME    = "icon.ico"
+APP_NAME    = "AeroCast"
+BRAND_NAME  = "ASD Open Source Project"
+DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"), "Programs", APP_NAME)
+EXE_NAME    = "AeroCast.exe"
+ICON_NAME   = "icon.ico"
 
 # Cek mode auto-update: Setup_AeroCast.exe --auto-update "<target_dir>"
 AUTO_UPDATE = "--auto-update" in sys.argv
 TARGET_DIR  = os.path.realpath(DEFAULT_DIR)
+
+
+def _get_powershell_exe() -> str:
+    sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+    full = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return full if os.path.isfile(full) else "powershell.exe"
 
 
 def _validate_target_dir(candidate: str) -> str:
@@ -29,17 +36,13 @@ def _validate_target_dir(candidate: str) -> str:
     default_real = os.path.realpath(DEFAULT_DIR)
     if real == default_real:
         return real
-    # Tolak root drive atau folder sistem Windows
     drive, tail = os.path.splitdrive(real)
     if not tail or tail in ("\\", "/"):
         raise ValueError(f"Direktori target tidak valid: {real}")
     win_dir = os.path.realpath(os.environ.get("WINDIR", "C:\\Windows"))
     if real.lower().startswith(win_dir.lower()):
         raise ValueError(f"Direktori sistem tidak diizinkan: {real}")
-    if os.path.isdir(real) and (
-        os.path.exists(os.path.join(real, EXE_NAME))
-        or os.path.exists(os.path.join(real, "MONITORING by aizztea.exe"))
-    ):
+    if os.path.isdir(real) and os.path.exists(os.path.join(real, EXE_NAME)):
         return real
     raise ValueError(f"Direktori update tidak dikenali: {real}")
 
@@ -50,7 +53,7 @@ if AUTO_UPDATE:
         TARGET_DIR = _validate_target_dir(sys.argv[idx + 1].strip())
 
 
-def get_bundle_dir():
+def get_bundle_dir() -> str:
     """Lokasi folder app yang di-embed oleh PyInstaller."""
     if getattr(sys, 'frozen', False):
         return os.path.join(sys._MEIPASS, "app_bundle")
@@ -96,7 +99,7 @@ def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
             '$s.Save()'
         )
         subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            [_get_powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
             env={
                 **os.environ,
                 "AC_LNK": shortcut_path,
@@ -105,7 +108,7 @@ def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
                 "AC_ICON": icon or "",
             },
             capture_output=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
         )
         return True
     except Exception:
@@ -115,10 +118,10 @@ def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
 class InstallerApp:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"Update {APP_NAME}" if AUTO_UPDATE else f"Setup {APP_NAME}")
-        self.root.geometry("480x340")
+        self.root.title(f"Pembaruan {APP_NAME}" if AUTO_UPDATE else f"Setup {APP_NAME}")
+        self.root.geometry("460x320")
         self.root.resizable(False, False)
-        self.root.configure(bg="#0f172a")
+        self.root.configure(bg="#0E1117")
 
         try:
             icon_path = _resolve_icon_path(get_bundle_dir())
@@ -127,52 +130,73 @@ class InstallerApp:
         except Exception:
             pass
 
-        title_text = f"🔄  Memperbarui {APP_NAME}" if AUTO_UPDATE else f"🖥  Instalasi {APP_NAME}"
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")
+            style.configure(
+                "AeroCast.Horizontal.TProgressbar",
+                troughcolor="#161B22",
+                background="#0EA5E9",
+                bordercolor="#1F2937",
+                lightcolor="#0EA5E9",
+                darkcolor="#0EA5E9",
+                thickness=8,
+            )
+        except Exception:
+            pass
+
+        title_text = f"Memperbarui {APP_NAME}" if AUTO_UPDATE else f"Instalasi {APP_NAME}"
         tk.Label(
             root, text=title_text,
-            font=("Segoe UI", 14, "bold"), fg="#38bdf8", bg="#0f172a"
-        ).pack(pady=(24, 4))
+            font=("Segoe UI", 14, "bold"), fg="#F1F5F9", bg="#0E1117"
+        ).pack(pady=(22, 2))
 
         tk.Label(
-            root, text="Remote Screen Mirroring & Control — Smart Auto-Connect",
-            font=("Segoe UI", 10), fg="#94a3b8", bg="#0f172a"
+            root, text=f"Remote Screen Mirroring & Control — {BRAND_NAME}",
+            font=("Segoe UI", 9), fg="#94A3B8", bg="#0E1117"
         ).pack()
 
-        frame = tk.Frame(root, bg="#1e293b", padx=12, pady=10)
-        frame.pack(fill="x", padx=24, pady=(18, 0))
-        tk.Label(frame, text="📁 Folder instalasi:", font=("Segoe UI", 9),
-                 fg="#94a3b8", bg="#1e293b", anchor="w").pack(fill="x")
-        tk.Label(frame, text=TARGET_DIR, font=("Segoe UI", 9, "bold"),
-                 fg="#e2e8f0", bg="#1e293b", anchor="w", wraplength=420).pack(fill="x")
+        frame = tk.Frame(root, bg="#161B22", padx=12, pady=10, highlightthickness=1, highlightbackground="#253041")
+        frame.pack(fill="x", padx=24, pady=(16, 0))
+        tk.Label(
+            frame, text="Folder instalasi", font=("Segoe UI", 8),
+            fg="#94A3B8", bg="#161B22", anchor="w"
+        ).pack(fill="x")
+        tk.Label(
+            frame, text=TARGET_DIR, font=("Segoe UI", 9, "bold"),
+            fg="#E2E8F0", bg="#161B22", anchor="w", wraplength=390
+        ).pack(fill="x", pady=(2, 0))
 
         self.status_lbl = tk.Label(
-            root, text="Memulai pembaruan..." if AUTO_UPDATE else "Siap menginstall.",
-            font=("Segoe UI", 9), fg="#94a3b8", bg="#0f172a"
+            root, text="Memulai pembaruan..." if AUTO_UPDATE else "Siap memasang AeroCast.",
+            font=("Segoe UI", 9), fg="#94A3B8", bg="#0E1117"
         )
-        self.status_lbl.pack(pady=(14, 4))
+        self.status_lbl.pack(pady=(14, 6))
 
-        self.progress = ttk.Progressbar(root, length=420, mode="determinate")
+        self.progress = ttk.Progressbar(
+            root, length=412, mode="determinate", style="AeroCast.Horizontal.TProgressbar"
+        )
         self.progress.pack(padx=24)
 
         self.btn = tk.Button(
-            root, text="✅  Install Sekarang",
-            font=("Segoe UI", 11, "bold"),
-            bg="#2563eb", fg="#fff", activebackground="#1d4ed8",
+            root, text="Install Sekarang",
+            font=("Segoe UI", 10, "bold"),
+            bg="#0EA5E9", fg="#FFFFFF", activebackground="#0284C7", activeforeground="#FFFFFF",
             relief="flat", cursor="hand2",
             command=self.start_install
         )
-        self.btn.pack(pady=18, ipadx=20, ipady=8)
+        self.btn.pack(pady=18, ipadx=20, ipady=6)
 
         tk.Label(
-            root, text="Tidak memerlukan Python atau software tambahan.",
-            font=("Segoe UI", 8), fg="#475569", bg="#0f172a"
+            root, text="Aplikasi portabel — tidak memerlukan Python tambahan.",
+            font=("Segoe UI", 8), fg="#64748B", bg="#0E1117"
         ).pack()
 
         if AUTO_UPDATE:
             self.root.after(200, self.start_install)
 
     def start_install(self):
-        self.btn.config(state="disabled", text="Memperbarui..." if AUTO_UPDATE else "Menginstall...")
+        self.btn.config(state="disabled", text="Memperbarui..." if AUTO_UPDATE else "Memasang...")
         threading.Thread(target=self.do_install, daemon=True).start()
 
     def do_install(self):
@@ -180,19 +204,18 @@ class InstallerApp:
             if AUTO_UPDATE:
                 self._set_status("Menutup aplikasi versi lama...")
                 time.sleep(1.5)
-                # Hentikan hanya proses AeroCast/cloudflared yang berjalan dari folder target
                 ps_kill = (
                     '$t = [System.IO.Path]::GetFullPath($env:AC_TARGET_DIR).TrimEnd("\\") + "\\"; '
                     'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | '
-                    'Where-Object { $_.Name -in @("AeroCast.exe","MONITORING by aizztea.exe","cloudflared.exe") -and '
+                    'Where-Object { $_.Name -in @("AeroCast.exe","cloudflared.exe") -and '
                     '$_.ExecutablePath -and $_.ExecutablePath.StartsWith($t, [System.StringComparison]::OrdinalIgnoreCase) } | '
                     'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
                 )
                 subprocess.run(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_kill],
+                    [_get_powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_kill],
                     env={**os.environ, "AC_TARGET_DIR": TARGET_DIR},
                     capture_output=True,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
                 )
                 time.sleep(0.5)
 
@@ -234,12 +257,12 @@ class InstallerApp:
             _refresh_shell_icons()
 
             self._set_progress(100)
-            self._set_status("Selesai! ✅")
+            self._set_status("Instalasi selesai.")
             self.root.after(0, self._done)
 
         except Exception as e:
             self.root.after(0, lambda err=str(e): messagebox.showerror("Error", err))
-            self.root.after(0, lambda: self.btn.config(state="normal", text="✅  Install Sekarang"))
+            self.root.after(0, lambda: self.btn.config(state="normal", text="Install Sekarang"))
 
     def _set_status(self, msg):
         self.root.after(0, lambda m=msg: self.status_lbl.config(text=m))
@@ -249,7 +272,6 @@ class InstallerApp:
 
     def _done(self):
         if AUTO_UPDATE:
-            # Langsung jalankan versi baru dan tutup updater
             new_exe = os.path.join(TARGET_DIR, EXE_NAME)
             try:
                 subprocess.Popen([new_exe], cwd=TARGET_DIR)
@@ -260,8 +282,8 @@ class InstallerApp:
 
         messagebox.showinfo(
             "Instalasi Selesai",
-            f"{APP_NAME} berhasil diinstall!\n\n"
-            "Shortcut sudah dibuat di Desktop & Start Menu.\n\n"
+            f"{APP_NAME} berhasil dipasang.\n\n"
+            "Shortcut sudah dibuat di Desktop dan Start Menu.\n\n"
             "Klik OK untuk menutup installer."
         )
         self.root.destroy()

@@ -5,6 +5,7 @@ pillow
 pyautogui
 pynput
 sounddevice
+pyaudiowpatch
 numpy
 qrcode
 requests
